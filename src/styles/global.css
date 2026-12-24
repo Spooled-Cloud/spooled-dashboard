@@ -1,35 +1,180 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss' source('..');
+@plugin 'tailwindcss-animate';
+
+@custom-variant dark (&:is(.dark *));
+/* Hover styles answer a tap on a touch screen too. */
+@custom-variant hover (&:hover);
+
+/* Colours, corners and fonts of the dashboard, as utility classes. */
+@theme inline {
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-lane: var(--lane);
+  --color-lane-border: var(--lane-border);
+  --color-spool-accent: var(--spool-accent);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-text: var(--sidebar-text);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-thread: var(--thread);
+  --color-thread-warning: var(--thread-warning);
+  --color-thread-lost: var(--thread-lost);
+  --color-success: var(--status-completed);
+  --color-success-foreground: var(--status-completed-foreground);
+  --color-warning: var(--status-warning);
+  --color-warning-foreground: var(--status-warning-foreground);
+  --color-info: var(--status-scheduled);
+  --color-info-foreground: var(--status-scheduled-foreground);
+  --color-status-pending: var(--status-pending);
+  --color-status-pending-foreground: var(--status-pending-foreground);
+  --color-status-scheduled: var(--status-scheduled);
+  --color-status-scheduled-foreground: var(--status-scheduled-foreground);
+  --color-status-processing: var(--status-processing);
+  --color-status-processing-foreground: var(--status-processing-foreground);
+  --color-status-processing-text: var(--status-processing-text);
+  --color-status-retrying: var(--status-retrying);
+  --color-status-retrying-foreground: var(--status-retrying-foreground);
+  --color-status-completed: var(--status-completed);
+  --color-status-completed-foreground: var(--status-completed-foreground);
+  --color-status-failed: var(--status-failed);
+  --color-status-failed-foreground: var(--status-failed-foreground);
+  --color-status-failed-text: var(--status-failed-text);
+  --color-status-canceled: var(--status-canceled);
+  --color-status-canceled-foreground: var(--status-canceled-foreground);
+  --color-status-paused: var(--status-paused);
+  --color-status-paused-foreground: var(--status-paused-foreground);
+  --color-status-offline: var(--status-offline);
+  --color-status-offline-foreground: var(--status-offline-foreground);
+  --color-status-degraded: var(--status-degraded);
+  --color-status-degraded-foreground: var(--status-degraded-foreground);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-foreground: var(--status-warning-foreground);
+  --color-status-quota: var(--status-quota);
+  --color-status-quota-foreground: var(--status-quota-foreground);
+  --color-status-unknown: var(--status-unknown);
+  --color-status-unknown-foreground: var(--status-unknown-foreground);
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+/* The fixed colours the status marks and notices are drawn in. */
+@theme {
+  --color-amber-50: #fffbeb;
+  --color-amber-200: #fde68a;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-800: #92400e;
+  --color-amber-950: #451a03;
+  --color-blue-50: #eff6ff;
+  --color-blue-100: #dbeafe;
+  --color-blue-200: #bfdbfe;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+  --color-blue-700: #1d4ed8;
+  --color-emerald-400: #34d399;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+  --color-gray-100: #f3f4f6;
+  --color-gray-200: #e5e7eb;
+  --color-gray-300: #d1d5db;
+  --color-gray-500: #6b7280;
+  --color-gray-600: #4b5563;
+  --color-gray-700: #374151;
+  --color-green-50: #f0fdf4;
+  --color-green-100: #dcfce7;
+  --color-green-200: #bbf7d0;
+  --color-green-500: #22c55e;
+  --color-green-600: #16a34a;
+  --color-green-700: #15803d;
+  --color-green-800: #166534;
+  --color-green-950: #052e16;
+  --color-orange-100: #ffedd5;
+  --color-orange-500: #f97316;
+  --color-orange-600: #ea580c;
+  --color-purple-500: #a855f7;
+  --color-purple-600: #9333ea;
+  --color-purple-700: #7e22ce;
+  --color-red-50: #fef2f2;
+  --color-red-100: #fee2e2;
+  --color-red-200: #fecaca;
+  --color-red-500: #ef4444;
+  --color-red-600: #dc2626;
+  --color-red-800: #991b1b;
+  --color-violet-500: #8b5cf6;
+  --color-violet-600: #7c3aed;
+  --color-yellow-400: #facc15;
+  --color-yellow-500: #eab308;
+  --color-yellow-700: #a16207;
+
+  --default-ring-color: rgb(59 130 246 / 0.5);
+}
 
 @layer base {
   :root {
-    /* Industrial console — steel neutrals with restrained amber brand tint */
-    --background: oklch(0.975 0.008 248);
-    --foreground: oklch(0.24 0.028 248);
-    --card: oklch(0.992 0.005 248);
-    --card-foreground: oklch(0.24 0.028 248);
-    --popover: oklch(0.992 0.005 248);
-    --popover-foreground: oklch(0.24 0.028 248);
-    --primary: oklch(0.34 0.045 248);
-    --primary-foreground: oklch(0.98 0.01 85);
-    --secondary: oklch(0.935 0.014 248);
-    --secondary-foreground: oklch(0.28 0.035 248);
-    --muted: oklch(0.945 0.012 248);
-    --muted-foreground: oklch(0.5 0.022 248);
-    --accent: oklch(0.925 0.028 78);
-    --accent-foreground: oklch(0.32 0.06 68);
+    /*
+     * The paper and the green of spooled.cloud. Green is the brand and "done"; amber is something
+     * that waits or needs a look; red is lost work. Nothing is coloured for decoration.
+     */
+    --background: oklch(0.978 0.008 155);
+    --foreground: oklch(0.22 0.018 155);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.22 0.018 155);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.22 0.018 155);
+    --primary: oklch(0.43 0.1 158);
+    --primary-foreground: oklch(0.99 0.004 155);
+    --secondary: oklch(0.945 0.012 155);
+    --secondary-foreground: oklch(0.3 0.03 155);
+    --muted: oklch(0.955 0.008 155);
+    --muted-foreground: oklch(0.48 0.017 155);
+    --accent: oklch(0.95 0.022 158);
+    --accent-foreground: oklch(0.32 0.07 158);
     --destructive: oklch(0.55 0.19 25);
     --destructive-foreground: oklch(0.98 0.01 85);
-    --border: oklch(0.875 0.018 248);
-    --input: oklch(0.875 0.018 248);
-    --ring: oklch(0.62 0.1 72);
-    --radius: 0.375rem;
+    --border: oklch(0.905 0.01 155);
+    --input: oklch(0.84 0.014 155);
+    --ring: oklch(0.57 0.13 158);
+    --radius: 0.5rem;
 
     /* Lane / spool surface tokens */
-    --lane: oklch(0.965 0.01 248);
-    --lane-border: oklch(0.855 0.02 248);
-    --spool-accent: oklch(0.68 0.12 72);
+    --lane: oklch(0.965 0.008 155);
+    --lane-border: oklch(0.905 0.01 155);
+    --spool-accent: oklch(0.57 0.13 158);
+
+    /* The menu and the sign-in panel: the dark green of the spool, with its thread. */
+    --sidebar: oklch(0.245 0.036 162);
+    --sidebar-text: oklch(0.83 0.02 160);
+    --sidebar-active: oklch(0.335 0.05 161);
+    --sidebar-border: oklch(0.32 0.036 162);
+    --thread: oklch(0.72 0.14 160);
+    /* Words on that dark green: something to look at, and lost work. */
+    --thread-warning: oklch(0.82 0.13 80);
+    --thread-lost: oklch(0.8 0.12 25);
 
     /* Semantic operational status tokens */
     --status-pending: oklch(0.72 0.14 75);
@@ -89,7 +234,15 @@
 
     --lane: oklch(0.19 0.022 248);
     --lane-border: oklch(0.32 0.024 248);
-    --spool-accent: oklch(0.72 0.11 72);
+    --spool-accent: oklch(0.72 0.11 158);
+
+    --sidebar: oklch(0.2 0.028 162);
+    --sidebar-text: oklch(0.83 0.02 160);
+    --sidebar-active: oklch(0.3 0.045 161);
+    --sidebar-border: oklch(0.29 0.03 162);
+    --thread: oklch(0.72 0.14 160);
+    --thread-warning: oklch(0.82 0.13 80);
+    --thread-lost: oklch(0.8 0.12 25);
 
     --status-pending: oklch(0.78 0.12 75);
     --status-pending-foreground: oklch(0.92 0.03 78);
@@ -123,8 +276,26 @@
 }
 
 @layer base {
-  * {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
     @apply border-border;
+  }
+
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+
+  select {
+    background-color: Field;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: oklch(0.6 0.012 155);
   }
 
   html {
@@ -141,18 +312,141 @@
 }
 
 @layer components {
-  /* Subtle operational lane grid — flat, not decorative glass */
-  .console-surface {
-    background-color: var(--background);
-    background-image:
-      linear-gradient(to right, var(--lane-border) 1px, transparent 1px),
-      linear-gradient(to bottom, var(--lane-border) 1px, transparent 1px);
-    background-size: 24px 24px;
-    background-position: -1px -1px;
+  /* The thread that comes off the spool of the logo and runs down beside the menu. */
+  .menu-thread::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 5px;
+    width: 1.5px;
+    background: linear-gradient(to bottom, transparent, var(--thread) 1.5rem 80%, transparent);
+    opacity: 0.45;
   }
 
-  .spool-rail {
-    border-left: 3px solid var(--spool-accent);
+  .menu-bead {
+    position: absolute;
+    left: -10.75px;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--thread);
+    box-shadow: 0 0 0 3px var(--sidebar);
+    animation: bead-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @keyframes bead-in {
+    from {
+      transform: translateY(-14px);
+      opacity: 0;
+    }
+  }
+
+  /* The spool of the home page turns while a worker runs something. */
+  .live-spool-turning {
+    animation: spool-turn 14s linear infinite;
+  }
+
+  @keyframes spool-turn {
+    to {
+      transform: rotate(-360deg);
+    }
+  }
+
+  .live-flights circle {
+    offset-rotate: 0deg;
+  }
+
+  /* A slot at work, a job on its way, a digit that changed. */
+  .slot-lit {
+    animation: slot-glow 2.4s ease-in-out infinite;
+  }
+
+  @keyframes slot-glow {
+    50% {
+      box-shadow: 0 0 0 3px color-mix(in oklch, var(--thread) 28%, transparent);
+    }
+  }
+
+  .on-thread {
+    position: absolute;
+    left: 0;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--primary);
+    animation: along-thread 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+
+  @keyframes along-thread {
+    to {
+      left: calc(100% - 9px);
+      opacity: 0.2;
+    }
+  }
+
+  .roll-in {
+    display: inline-block;
+    animation: roll-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  @keyframes roll-in {
+    from {
+      transform: translateY(-0.55em);
+      opacity: 0;
+    }
+  }
+
+  /* The loose end of an empty list is drawn once, when the page shows it. */
+  .loose-thread {
+    stroke-dasharray: 160;
+    animation: thread-out 1.1s ease-out backwards;
+  }
+
+  @keyframes thread-out {
+    from {
+      stroke-dashoffset: 160;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .menu-bead,
+    .live-spool-turning,
+    .slot-lit,
+    .on-thread,
+    .roll-in,
+    .loose-thread {
+      animation: none;
+    }
+  }
+
+  /* Jobs on the thread of the sign-in drawing: they come in from the right and wind up. */
+  .thread-job {
+    offset-path: var(--thread-path);
+    offset-rotate: 0deg;
+    offset-distance: var(--rest);
+    animation: thread-run 128s linear infinite;
+    animation-delay: calc(var(--i) * -8s);
+  }
+
+  @keyframes thread-run {
+    from {
+      offset-distance: 0%;
+      opacity: 1;
+    }
+    94% {
+      opacity: 1;
+    }
+    to {
+      offset-distance: 100%;
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .thread-job {
+      animation: none;
+    }
   }
 
   .lane-divider {
@@ -161,36 +455,6 @@
 }
 
 @layer utilities {
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
-
-  .safe-area-inset-top {
-    padding-top: env(safe-area-inset-top, 0px);
-  }
-
-  .safe-area-inset-bottom {
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-
-  .safe-area-inset-left {
-    padding-left: env(safe-area-inset-left, 0px);
-  }
-
-  .safe-area-inset-right {
-    padding-right: env(safe-area-inset-right, 0px);
-  }
-
-  .safe-area-x {
-    padding-left: env(safe-area-inset-left, 0px);
-    padding-right: env(safe-area-inset-right, 0px);
-  }
-
-  .safe-area-y {
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-
   .scrollbar-thin::-webkit-scrollbar {
     width: 8px;
     height: 8px;
@@ -210,6 +474,34 @@
   }
 }
 
+/* Utilities, so that a class for a wider screen (sm:px-8) still wins over them. */
+@utility safe-area-inset-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility safe-area-inset-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility safe-area-inset-left {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility safe-area-inset-right {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Never less than px-3, which this rule replaces: without a notch the pages touched the edge. */
+@utility safe-area-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
+@utility safe-area-y {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -218,5 +510,16 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * A margin above every child but the first. Tailwind 4's `space-y-*` puts it below every child but
+ * the last, which does nothing under an inline <label> and adds to the margins of others.
+ */
+@utility stack-y-* {
+  & > :not([hidden]) ~ :not([hidden]) {
+    margin-top: --spacing(--value(number));
+    margin-bottom: 0;
   }
 }

@@ -183,12 +183,6 @@ describe('API_ENDPOINTS', () => {
       expect(API_ENDPOINTS.ORGANIZATIONS.GET('org-1')).toBe('/api/v1/organizations/org-1');
       expect(API_ENDPOINTS.ORGANIZATIONS.UPDATE('org-1')).toBe('/api/v1/organizations/org-1');
       expect(API_ENDPOINTS.ORGANIZATIONS.DELETE('org-1')).toBe('/api/v1/organizations/org-1');
-      expect(API_ENDPOINTS.ORGANIZATIONS.MEMBERS('org-1')).toBe(
-        '/api/v1/organizations/org-1/members'
-      );
-      expect(API_ENDPOINTS.ORGANIZATIONS.INVITE('org-1')).toBe(
-        '/api/v1/organizations/org-1/members'
-      );
     });
   });
 

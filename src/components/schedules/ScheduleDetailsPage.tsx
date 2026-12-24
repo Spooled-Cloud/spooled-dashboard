@@ -7,6 +7,10 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { InlineError } from '@/components/ui/inline-error';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { isNotFoundAnswer } from '@/lib/query-errors';
 import { schedulesAPI, isScheduleRunInFlight } from '@/lib/api/schedules';
 import type {
   ScheduleExecution,
@@ -42,10 +46,10 @@ const EXECUTION_STATUS: Record<
   ScheduleExecutionStatus,
   { label: string; Icon: LucideIcon; color: string; spin?: boolean }
 > = {
-  pending: { label: 'Pending', Icon: Clock, color: 'text-amber-600' },
-  running: { label: 'Running', Icon: Loader2, color: 'text-blue-600', spin: true },
-  success: { label: 'Completed', Icon: CheckCircle, color: 'text-green-600' },
-  failed: { label: 'Failed', Icon: XCircle, color: 'text-red-600' },
+  pending: { label: 'Pending', Icon: Clock, color: 'text-status-warning-foreground' },
+  running: { label: 'Running', Icon: Loader2, color: 'text-status-processing-text', spin: true },
+  success: { label: 'Completed', Icon: CheckCircle, color: 'text-status-completed-foreground' },
+  failed: { label: 'Failed', Icon: XCircle, color: 'text-status-failed-text' },
 };
 
 /** Job states that only repeat what the run state already says. */
@@ -69,8 +73,9 @@ const IDLE_REFETCH_MS = 30000;
 /** A run in flight for longer than this is polled at the idle rate. */
 const IN_FLIGHT_WINDOW_MS = 15 * 60 * 1000;
 
-function ExecutionHistory({ scheduleId }: { scheduleId: string }) {
-  const { data: history, isLoading } = useQuery({
+/** The runs of a schedule, newest first. Used by the history and by the status card. */
+function useScheduleHistory(scheduleId: string) {
+  return useQuery({
     queryKey: queryKeys.schedules.history(scheduleId),
     queryFn: () => schedulesAPI.getHistory(scheduleId),
     // Poll fast only while a run on screen (the newest 10) is in flight and
@@ -87,10 +92,14 @@ function ExecutionHistory({ scheduleId }: { scheduleId: string }) {
         ? IN_FLIGHT_REFETCH_MS
         : IDLE_REFETCH_MS,
   });
+}
+
+function ExecutionHistory({ scheduleId }: { scheduleId: string }) {
+  const { data: history, isLoading, error, refetch, isFetching } = useScheduleHistory(scheduleId);
 
   if (isLoading) {
     return (
-      <div className="space-y-2">
+      <div className="stack-y-2">
         {[1, 2, 3].map((i) => (
           <Skeleton key={i} className="h-12 w-full" />
         ))}
@@ -98,7 +107,20 @@ function ExecutionHistory({ scheduleId }: { scheduleId: string }) {
     );
   }
 
-  if (!history || history.length === 0) {
+  // "No history" is an answer of the API, not the lack of one.
+  if (!history) {
+    return (
+      <InlineError
+        compact
+        title="Could not load the execution history"
+        error={error}
+        onRetry={() => refetch()}
+        isRetrying={isFetching}
+      />
+    );
+  }
+
+  if (history.length === 0) {
     return (
       <div className="py-8 text-center text-muted-foreground">
         <Calendar className="mx-auto mb-2 h-8 w-8 opacity-50" />
@@ -108,7 +130,7 @@ function ExecutionHistory({ scheduleId }: { scheduleId: string }) {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="stack-y-2">
       {history.slice(0, 10).map((execution) => {
         const { label, Icon, color, spin } = EXECUTION_STATUS[execution.status];
         const inFlight = isScheduleRunInFlight(execution.status);
@@ -160,12 +182,23 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
 
   const {
     data: schedule,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.schedules.detail(scheduleId),
     queryFn: () => schedulesAPI.get(scheduleId),
+    // Last Run and Next Run move with every run.
+    refetchInterval: (query) => (isNotFoundAnswer(query.state.error) ? false : IDLE_REFETCH_MS),
+  });
+  const { data: history } = useScheduleHistory(scheduleId);
+  const lastRun = history?.[0];
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: schedule,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
 
   const updateMutation = useMutation({
@@ -215,6 +248,7 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
         description: `Job ID: ${data.job_id}`,
       });
       queryClient.invalidateQueries({ queryKey: queryKeys.schedules.history(scheduleId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.schedules.detail(scheduleId) });
     },
     onError: (error) => {
       toast.error('Failed to trigger schedule', {
@@ -269,7 +303,7 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
+      <div className="stack-y-6">
         <Skeleton className="h-20 w-full" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Skeleton className="h-96 w-full lg:col-span-2" />
@@ -279,17 +313,17 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
     );
   }
 
-  if (error || !schedule) {
+  if (loadError || !schedule) {
     return (
       <Card>
         <CardContent className="p-8 text-center">
           <AlertCircle className="mx-auto mb-4 h-12 w-12 text-destructive" />
           <p className="text-lg font-medium text-destructive">Failed to load schedule</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {error instanceof Error ? error.message : 'Schedule not found'}
+            {loadError ? loadError.message : 'Schedule not found'}
           </p>
           <Button variant="outline" onClick={() => window.history.back()} className="mt-4">
-            <ArrowLeft className="mr-2 h-4 w-4" />
+            <ArrowLeft className="h-4 w-4" />
             Go Back
           </Button>
         </CardContent>
@@ -298,16 +332,23 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-4">
+    <div className="stack-y-6">
+      <div className="flex flex-wrap items-center gap-4">
         <Button variant="ghost" size="sm" onClick={() => window.history.back()}>
-          <ArrowLeft className="mr-2 h-4 w-4" />
+          <ArrowLeft className="h-4 w-4" />
           Back
         </Button>
-        <div className="flex-1">
-          <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight">{schedule.name}</h1>
-            <Badge variant={schedule.enabled ? 'default' : 'outline'}>
+        <div className="min-w-0 flex-1 basis-72">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight">{schedule.name}</h1>
+            <Badge
+              variant="outline"
+              className={
+                schedule.enabled
+                  ? 'text-status-completed-foreground'
+                  : 'text-status-paused-foreground'
+              }
+            >
               {schedule.enabled ? 'Active' : 'Paused'}
             </Badge>
           </div>
@@ -315,9 +356,9 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
             <p className="mt-1 text-muted-foreground">{schedule.description}</p>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()}>
-            <RefreshCw className="mr-2 h-4 w-4" />
+            <RefreshCw className="h-4 w-4" />
             Refresh
           </Button>
           <Button
@@ -326,7 +367,7 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
             onClick={handleTrigger}
             disabled={triggerMutation.isPending}
           >
-            <Play className="mr-2 h-4 w-4" />
+            <Play className="h-4 w-4" />
             Run Now
           </Button>
           <Button
@@ -337,12 +378,12 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
           >
             {schedule.enabled ? (
               <>
-                <Pause className="mr-2 h-4 w-4" />
+                <Pause className="h-4 w-4" />
                 Pause
               </>
             ) : (
               <>
-                <Play className="mr-2 h-4 w-4" />
+                <Play className="h-4 w-4" />
                 Resume
               </>
             )}
@@ -350,8 +391,10 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
         </div>
       </div>
 
+      <RefreshFailed error={refreshError} />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+        <div className="stack-y-6 lg:col-span-2">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>Configuration</CardTitle>
@@ -367,7 +410,7 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
                   Edit
                 </Button>
               ) : (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
                     size="sm"
@@ -379,19 +422,16 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
                     Cancel
                   </Button>
                   <Button size="sm" onClick={handleSave} disabled={updateMutation.isPending}>
-                    <Save className="mr-2 h-4 w-4" />
+                    <Save className="h-4 w-4" />
                     Save
                   </Button>
                 </div>
               )}
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="flex items-center gap-2 text-sm font-medium">
-                    <Clock className="h-3 w-3" />
-                    Cron Expression
-                  </label>
+                  <label className="text-sm font-medium">Cron Expression</label>
                   {isEditing ? (
                     <Input
                       value={editedSchedule.cron_expression || ''}
@@ -424,15 +464,17 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
                     <Badge variant="outline">{schedule.queue}</Badge>
                   </div>
                 </div>
-                <div>
-                  <label className="text-sm font-medium">Job Type</label>
-                  <p className="mt-1 text-sm">{schedule.job_type}</p>
-                </div>
+                {schedule.job_type && (
+                  <div>
+                    <label className="text-sm font-medium">Job Type</label>
+                    <p className="mt-1 text-sm">{schedule.job_type}</p>
+                  </div>
+                )}
               </div>
 
               <div className="border-t pt-4">
                 <label className="text-sm font-medium">Payload</label>
-                <pre className="bg-muted/50 mt-2 overflow-x-auto rounded-md p-3 text-xs">
+                <pre className="mt-2 overflow-x-auto rounded-md p-3 text-xs">
                   <code>{JSON.stringify(schedule.payload, null, 2)}</code>
                 </pre>
               </div>
@@ -456,15 +498,22 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="stack-y-6">
           <Card>
             <CardHeader>
               <CardTitle>Status</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm text-muted-foreground">Status</span>
-                <Badge variant={schedule.enabled ? 'default' : 'outline'}>
+                <Badge
+                  variant="outline"
+                  className={
+                    schedule.enabled
+                      ? 'text-status-completed-foreground'
+                      : 'text-status-paused-foreground'
+                  }
+                >
                   {schedule.enabled ? 'Active' : 'Paused'}
                 </Badge>
               </div>
@@ -474,17 +523,16 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
                   <span className="text-sm">{formatRelativeTime(schedule.last_run)}</span>
                 </div>
               )}
-              {schedule.last_run_status && (
+              {lastRun && (
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-muted-foreground">Last Status</span>
-                  <Badge
-                    variant={schedule.last_run_status === 'success' ? 'default' : 'destructive'}
-                  >
-                    {schedule.last_run_status}
+                  <Badge variant="outline" className={EXECUTION_STATUS[lastRun.status].color}>
+                    {EXECUTION_STATUS[lastRun.status].label}
                   </Badge>
                 </div>
               )}
-              {schedule.next_run && (
+              {/* A paused schedule keeps its old date, but nothing will run then. */}
+              {schedule.enabled && schedule.next_run && (
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-muted-foreground">Next Run</span>
                   <span className="text-sm">{formatRelativeTime(schedule.next_run)}</span>
@@ -493,21 +541,21 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
             </CardContent>
           </Card>
 
-          <Card className="border-destructive">
+          <Card>
             <CardHeader>
-              <CardTitle className="text-destructive">Danger Zone</CardTitle>
+              <CardTitle className="text-status-failed-text">Danger Zone</CardTitle>
             </CardHeader>
             <CardContent>
               <p className="mb-3 text-sm text-muted-foreground">
                 Deleting a schedule is permanent and cannot be undone.
               </p>
               <Button
-                variant="destructive"
+                variant="danger"
                 className="w-full"
                 onClick={handleDelete}
                 disabled={deleteMutation.isPending}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
+                <Trash2 className="h-4 w-4" />
                 Delete Schedule
               </Button>
             </CardContent>

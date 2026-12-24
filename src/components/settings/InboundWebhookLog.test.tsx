@@ -217,4 +217,29 @@ describe('InboundWebhookLog', () => {
     expect(screen.queryByTestId('inbound-webhook-log')).not.toBeInTheDocument();
     expect(calls).toBe(0);
   });
+
+  it('goes back a page when the rows of a later page have aged out', async () => {
+    const row = (i: number) => ({
+      id: `d-${i}`,
+      provider: 'custom',
+      event_type: `event-${i}`,
+      matched_queue: 'emails',
+      job_id: null,
+      status: 'created',
+      created_at: new Date().toISOString(),
+    });
+    server.use(
+      http.get(URL_PATTERN, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get('offset') ?? 0);
+        return HttpResponse.json(offset === 0 ? Array.from({ length: 26 }, (_, i) => row(i)) : []);
+      })
+    );
+    const user = userEvent.setup();
+    render(<InboundWebhookLog />);
+    await user.click(await screen.findByRole('button', { name: /next/i }));
+
+    expect(await screen.findByText('event-0')).toBeInTheDocument();
+    expect(screen.getByText(/^Page 1/)).toBeInTheDocument();
+    expect(screen.queryByText('No incoming webhook requests')).not.toBeInTheDocument();
+  });
 });

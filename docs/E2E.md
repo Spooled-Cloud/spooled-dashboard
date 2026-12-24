@@ -2,14 +2,16 @@
 
 Deterministic browser tests for the Spooled dashboard.
 
-## Local (preview server)
+## Local (built server)
 
 ```bash
 npm run build
 npm run test:e2e
 ```
 
-`playwright.config.ts` starts `astro preview` on `127.0.0.1:4321` unless `SPOOLED_E2E_BASE_URL` is set.
+`playwright.config.ts` starts the built server (`scripts/serve.mjs`, as the container does) on `127.0.0.1:4321` unless `SPOOLED_E2E_BASE_URL` is set.
+
+`e2e/signed-in.spec.ts` signs in against an API that answers from the test itself, so it needs no backend and no key. It also fails when a page loads something from another host, or when the security policy refuses something.
 
 ## Live specs (optional)
 
@@ -35,7 +37,7 @@ Run a local backend, create a throwaway organization there, serve a production b
 
 ```bash
 npm run build
-HOST=127.0.0.1 PORT=4331 PUBLIC_API_URL=http://127.0.0.1:18080 node dist/server/entry.mjs &
+HOST=127.0.0.1 PORT=4331 PUBLIC_API_URL=http://127.0.0.1:18080 node scripts/serve.mjs &
 
 export SPOOLED_E2E_BASE_URL=http://127.0.0.1:4331
 export SPOOLED_E2E_API_URL=http://127.0.0.1:18080
@@ -49,6 +51,6 @@ Delete the test organization afterwards.
 
 The backend allows 5 logins per minute per IP. To stay under that, live mode runs a single Playwright worker, `live-ops` and `live-shell` reuse one UI sign-in per worker (`e2e/live-session.ts`), and only `live-smoke` signs in again because the login is what it tests. A rate-limited sign-in waits and retries. Avoid starting several live runs in the same minute.
 
-## CI note
+## CI
 
-Add `npx playwright install chromium --with-deps` before `npm run test:e2e` when wiring into Actions.
+The `e2e` job of `.github/workflows/ci.yml` runs the specs with Chromium against the build of the same commit. No image is published before it has passed. The live specs are skipped there.

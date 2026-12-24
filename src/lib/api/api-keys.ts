@@ -84,6 +84,20 @@ export const API_KEYS_PAGE_SIZE = 100;
 /** Stop paging even if a server keeps answering that another page exists. */
 const API_KEYS_MAX_PAGES = 100;
 
+export const API_KEY_NAME_MAX_LENGTH = 100;
+
+/** Same rule as the backend: letters and digits of any script, space and `- _ . ( )`. */
+export function apiKeyNameError(name: string): string | null {
+  if (!name) return 'API key name is required';
+  if (name.length > API_KEY_NAME_MAX_LENGTH) {
+    return `API key name must be at most ${API_KEY_NAME_MAX_LENGTH} characters`;
+  }
+  if (!/^[\p{L}\p{N} \-_.()]+$/u.test(name)) {
+    return 'The name can only contain letters, numbers, spaces and - _ . ( )';
+  }
+  return null;
+}
+
 export const apiKeysAPI = {
   /**
    * GET /api/v1/api-keys

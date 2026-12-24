@@ -2,6 +2,7 @@
  * Jobs API
  */
 
+import { jobTypeOf, payloadWithJobType } from './job-type';
 import { apiClient } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import { timeoutMsToSeconds } from './timeout';
@@ -176,26 +177,6 @@ export function nextRetryAtFrom(
   return scheduledAt;
 }
 
-function extractJobTypeFromPayload(payload: unknown): string {
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
-  const jt = (payload as { job_type?: unknown }).job_type;
-  return typeof jt === 'string' ? jt : '';
-}
-
-/** Persist dashboard `job_type` inside object payloads only. Spreading a string/array turns it into `{0: ...}`. */
-function payloadWithJobType(payload: unknown, jobType?: string): unknown {
-  const isPlainObject = payload !== null && typeof payload === 'object' && !Array.isArray(payload);
-  if (isPlainObject) {
-    const existing = (payload as { job_type?: unknown }).job_type;
-    if (!jobType || typeof existing === 'string') return payload;
-    return { ...(payload as Record<string, unknown>), job_type: jobType };
-  }
-  if (payload === undefined || payload === null) {
-    return jobType ? { job_type: jobType } : {};
-  }
-  return payload;
-}
-
 function transformBackendJobSummaryToFrontend(summary: BackendJobSummary): Job {
   return {
     id: summary.id,
@@ -224,12 +205,12 @@ function transformBackendJobSummaryToFrontend(summary: BackendJobSummary): Job {
 }
 
 function transformBackendJobToFrontend(job: BackendJob): Job {
-  const jobType = extractJobTypeFromPayload(job.payload);
+  const jobType = jobTypeOf(job.payload);
   return {
     id: job.id,
     organization_id: job.organization_id,
     queue: job.queue_name,
-    job_type: jobType || 'job',
+    job_type: jobType,
     payload: job.payload ?? {},
     status: job.status as JobStatus,
     priority: job.priority,
@@ -369,6 +350,16 @@ export interface RetryDlqRequest {
 export interface RetryDlqResponse {
   retried_count: number;
   retried_jobs: string[];
+  /** Jobs left in the queue because of a plan limit. An older backend does not send it. */
+  skipped_jobs?: string[];
+}
+
+/** Rows of the dead-letter list per page: one page is as much as one retry request takes. */
+export const DLQ_PAGE_SIZE = DLQ_RETRY_MAX_LIMIT;
+
+export interface DeadLetterPage {
+  jobs: Job[];
+  hasMore: boolean;
 }
 
 export interface PurgeDlqRequest {
@@ -419,6 +410,8 @@ export const jobsAPI = {
         tag: params?.tag?.trim() || undefined,
         created_after: createdAfter,
         created_before: createdBefore,
+        order_by: params?.sort_by,
+        order_dir: params?.sort_order,
         limit,
         offset,
       }
@@ -614,16 +607,25 @@ export const jobsAPI = {
   },
 
   /**
-   * GET /api/v1/jobs/dlq — `JobSummary[]`, same as `GET /jobs`.
+   * GET /api/v1/jobs/dlq — `JobSummary[]`, same as `GET /jobs`, one page at a time.
    */
-  listDeadLetter: (params?: {
+  listDeadLetter: async (params?: {
     queue_name?: string;
-    limit?: number;
-    offset?: number;
-  }): Promise<Job[]> => {
-    return apiClient
-      .get<BackendJobSummary[]>(API_ENDPOINTS.JOBS.DLQ, params as Record<string, string | number>)
-      .then((jobs) => jobs.map(transformBackendJobSummaryToFrontend));
+    page?: number;
+  }): Promise<DeadLetterPage> => {
+    const { data, headers } = await apiClient.getWithHeaders<BackendJobSummary[]>(
+      API_ENDPOINTS.JOBS.DLQ,
+      {
+        queue_name: params?.queue_name,
+        limit: DLQ_PAGE_SIZE,
+        offset: ((params?.page ?? 1) - 1) * DLQ_PAGE_SIZE,
+      }
+    );
+    return {
+      jobs: data.map(transformBackendJobSummaryToFrontend),
+      // A full page may be followed by another one when the header cannot be read.
+      hasMore: parseHasMore(headers) ?? data.length >= DLQ_PAGE_SIZE,
+    };
   },
 
   /**

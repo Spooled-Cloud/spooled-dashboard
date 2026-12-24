@@ -78,7 +78,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="flex min-h-[400px] items-center justify-center p-4">
           <Card className="w-full max-w-md">
             <CardHeader className="text-center">
-              <div className="bg-destructive/10 mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
                 <AlertCircle className="h-6 w-6 text-destructive" />
               </div>
               <CardTitle>Something went wrong</CardTitle>
@@ -86,10 +86,10 @@ export class ErrorBoundary extends Component<Props, State> {
                 An unexpected error occurred. Please try again or return to the dashboard.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               {process.env.NODE_ENV === 'development' && this.state.error && (
                 <div className="rounded-md bg-muted p-3">
-                  <p className="break-all font-mono text-sm text-muted-foreground">
+                  <p className="font-mono text-sm break-all text-muted-foreground">
                     {this.state.error.message}
                   </p>
                 </div>

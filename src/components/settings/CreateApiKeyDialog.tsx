@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiKeysAPI } from '@/lib/api/api-keys';
+import { apiKeyNameError, apiKeysAPI } from '@/lib/api/api-keys';
 import type { CreateAPIKeyRequest, CreateAPIKeyResponse } from '@/lib/api/api-keys';
 import { queryKeys } from '@/lib/query-client';
 import {
@@ -18,7 +18,8 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Plus, Loader2, AlertCircle, Copy, CheckCheck, Key, Shield } from 'lucide-react';
 import { toast } from 'sonner';
-import { copyText } from '@/lib/utils/clipboard';
+import { OneTimeSecretFooter } from '@/components/ui/one-time-secret-footer';
+import { useOneTimeSecret } from '@/lib/hooks/useOneTimeSecret';
 
 interface CreateApiKeyDialogProps {
   trigger?: React.ReactNode;
@@ -29,8 +30,6 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<CreateAPIKeyResponse | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
   const queryClient = useQueryClient();
 
   // Form state
@@ -59,22 +58,24 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
     setExpiresAt('');
     setError(null);
     setCreatedKey(null);
-    setCopied(false);
-    setCopyFailed(false);
   };
 
-  const handleClose = () => {
-    setOpen(false);
-    resetForm();
+  const handleOpenChange = (nextOpen: boolean) => {
+    // The key is made whatever happens to the dialog: stay open to show it.
+    if (!nextOpen && createMutation.isPending) return;
+    setOpen(nextOpen);
+    if (!nextOpen) resetForm();
   };
+  const secret = useOneTimeSecret(createdKey?.key, () => handleOpenChange(false));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     // Validate required fields
-    if (!name.trim()) {
-      setError('API key name is required');
+    const nameError = apiKeyNameError(name.trim());
+    if (nameError) {
+      setError(nameError);
       return;
     }
     // queuesText can be empty (means all queues). If provided, validate basic format.
@@ -123,24 +124,10 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
     createMutation.mutate(request);
   };
 
-  const handleCopyKey = async () => {
-    if (createdKey?.key) {
-      if (await copyText(createdKey.key)) {
-        setCopyFailed(false);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } else {
-        // Clipboard blocked: the key is shown once, so point at the selectable field
-        setCopied(false);
-        setCopyFailed(true);
-      }
-    }
-  };
-
   // If key was created, show the key display dialog
   if (createdKey) {
     return (
-      <Dialog open={open} onOpenChange={handleClose}>
+      <Dialog open={open} onOpenChange={(o) => !o && secret.requestClose()}>
         <DialogTrigger asChild>
           {trigger || (
             <Button size="sm">
@@ -149,7 +136,7 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
             </Button>
           )}
         </DialogTrigger>
-        <DialogContent className="sm:max-w-[500px]">
+        <DialogContent className="sm:max-w-[500px]" onCopy={secret.noteCopied}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Key className="h-5 w-5 text-green-600" />
@@ -160,7 +147,7 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-4">
+          <div className="stack-y-4 py-4">
             <Alert className="border-amber-500/50 bg-amber-500/5">
               <Shield className="h-4 w-4 text-amber-600" />
               <AlertDescription className="text-amber-700">
@@ -169,12 +156,17 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
               </AlertDescription>
             </Alert>
 
-            <div className="space-y-2">
-              <Label>API Key</Label>
+            <div className="stack-y-2">
+              <Label htmlFor="created-api-key">API Key</Label>
               <div className="flex gap-2">
-                <Input value={createdKey.key} readOnly className="font-mono text-sm" />
-                <Button variant="outline" onClick={handleCopyKey} className="flex-shrink-0">
-                  {copied ? (
+                <Input
+                  id="created-api-key"
+                  value={createdKey.key}
+                  readOnly
+                  className="font-mono text-sm"
+                />
+                <Button variant="outline" onClick={secret.copy} className="shrink-0">
+                  {secret.copied ? (
                     <>
                       <CheckCheck className="mr-2 h-4 w-4 text-green-600" />
                       Copied!
@@ -187,11 +179,6 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
                   )}
                 </Button>
               </div>
-              {copyFailed && (
-                <p role="alert" className="text-xs text-destructive">
-                  Could not copy automatically. Select the key above and copy it manually.
-                </p>
-              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4 text-sm">
@@ -206,22 +193,14 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
             </div>
           </div>
 
-          <DialogFooter>
-            <Button onClick={handleClose}>Done</Button>
-          </DialogFooter>
+          <OneTimeSecretFooter secret={secret} />
         </DialogContent>
       </Dialog>
     );
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) resetForm();
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         {trigger || (
           <Button size="sm">
@@ -230,7 +209,7 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[600px]">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Create New API Key</DialogTitle>
@@ -252,7 +231,7 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
               <Label htmlFor="name">Key Name *</Label>
               <Input
                 id="name"
-                placeholder="e.g., Production Server, CI/CD Pipeline"
+                placeholder="e.g., Production Server, CI pipeline"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -312,7 +291,7 @@ export function CreateApiKeyDialog({ trigger, onSuccess }: CreateApiKeyDialogPro
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={createMutation.isPending}
             >
               Cancel

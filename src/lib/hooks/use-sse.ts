@@ -6,7 +6,6 @@
  */
 
 import { useEffect, useRef, useCallback, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { getApiUrl } from '@/lib/config/runtime';
 import { useAuthStore } from '@/stores/auth';
 
@@ -23,7 +22,7 @@ export interface SSEOptions {
   onClose?: () => void;
   /** Max reconnection attempts before giving up (default: 5) */
   maxReconnectAttempts?: number;
-  /** Reconnection delay in ms (default: 3000) */
+  /** Delay before the first reconnection in ms, doubled each time (default: 3000) */
   reconnectDelay?: number;
 }
 
@@ -130,7 +129,6 @@ export function useSSE(endpoint: string, options: SSEOptions = {}): UseSSEReturn
     reconnectDelay = 3000,
   } = options;
 
-  const queryClient = useQueryClient();
   const { accessToken } = useAuthStore();
 
   const [isConnected, setIsConnected] = useState(false);
@@ -188,20 +186,8 @@ export function useSSE(endpoint: string, options: SSEOptions = {}): UseSSEReturn
         }
         try {
           const parsed: unknown = JSON.parse(event.data);
-          const data = normalizeSseFrame(parsed, event.type);
-
-          onEvent?.(data);
-
-          if (
-            data.type === 'job_status_changed' ||
-            data.type === 'job_completed' ||
-            data.type === 'job_failed'
-          ) {
-            queryClient.invalidateQueries({ queryKey: ['jobs'] });
-          }
-          if (data.type === 'queue_stats_updated') {
-            queryClient.invalidateQueries({ queryKey: ['queues'] });
-          }
+          // What to read again is up to the page: only it knows which of its data the frame is about.
+          onEvent?.(normalizeSseFrame(parsed, event.type));
         } catch (parseError) {
           console.warn('Failed to parse SSE event:', parseError);
         }
@@ -227,9 +213,12 @@ export function useSSE(endpoint: string, options: SSEOptions = {}): UseSSEReturn
         // Attempt reconnection if we haven't exceeded max attempts
         if (reconnectAttemptsRef.current < maxReconnectAttempts) {
           reconnectAttemptsRef.current += 1;
-          reconnectTimeoutRef.current = setTimeout(() => {
-            connect();
-          }, reconnectDelay * reconnectAttemptsRef.current); // Exponential backoff
+          reconnectTimeoutRef.current = setTimeout(
+            () => {
+              connect();
+            },
+            reconnectDelay * 2 ** (reconnectAttemptsRef.current - 1)
+          ); // Exponential backoff
         } else {
           console.warn(
             `SSE: Max reconnection attempts (${maxReconnectAttempts}) reached for ${endpoint}`
@@ -252,7 +241,6 @@ export function useSSE(endpoint: string, options: SSEOptions = {}): UseSSEReturn
     onError,
     maxReconnectAttempts,
     reconnectDelay,
-    queryClient,
   ]);
 
   const reconnect = useCallback(() => {

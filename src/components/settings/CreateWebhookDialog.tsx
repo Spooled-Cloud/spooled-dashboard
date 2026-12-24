@@ -50,8 +50,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
         });
       }
       queryClient.invalidateQueries({ queryKey: queryKeys.webhooks.all });
-      setOpen(false);
-      resetForm();
+      handleOpenChange(false);
       onSuccess?.(webhook.id);
     },
     onError: (err) => {
@@ -68,6 +67,11 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
     setError(null);
   };
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) resetForm();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -81,7 +85,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
       setError('Webhook URL is required');
       return;
     }
-    if (!url.startsWith('https://')) {
+    if (!url.trim().startsWith('https://')) {
       setError('Webhook URL must use HTTPS');
       return;
     }
@@ -122,13 +126,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) resetForm();
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         {trigger || (
           <Button size="sm">
@@ -137,7 +135,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[600px]">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Create Outgoing Webhook</DialogTitle>
@@ -201,7 +199,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
 
             {/* Events */}
             <div className="grid gap-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>Events *</Label>
                 <div className="flex gap-2">
                   <Button
@@ -238,7 +236,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
                   {WEBHOOK_EVENTS.map((event) => (
                     <label
                       key={event.value}
-                      className="hover:bg-muted/50 flex cursor-pointer items-start gap-3 rounded-md p-2"
+                      className="flex cursor-pointer items-start gap-3 rounded-md p-2"
                     >
                       <input
                         type="checkbox"
@@ -264,7 +262,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={createMutation.isPending}
             >
               Cancel

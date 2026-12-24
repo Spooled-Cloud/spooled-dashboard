@@ -2,15 +2,22 @@ import { useState } from 'react';
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ui/page-header';
+import { Fact, Note } from '@/components/ui/panel';
+import { Figure, Figures } from '@/components/ui/figures';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import { API_KEYS_PAGE_SIZE, apiKeysAPI, getApiKeyStatus } from '@/lib/api/api-keys';
 import type { APIKey } from '@/lib/api/api-keys';
 import { useAuthStore } from '@/stores/auth';
+import { isQueueScopedKey } from '@/lib/utils/key-scope';
+import { NeedsUnrestrictedKey } from '@/components/ui/needs-unrestricted-key';
 import { queryKeys } from '@/lib/query-client';
 import { formatRelativeTime } from '@/lib/utils/format';
-import { RefreshCw, Trash2, Key, Shield, Clock, Pencil } from 'lucide-react';
+import { RefreshCw, Trash2, Key, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import { CreateApiKeyDialog } from './CreateApiKeyDialog';
 import { EditApiKeyDialog } from './EditApiKeyDialog';
@@ -20,9 +27,17 @@ function ApiKeyStatusBadge({ apiKey }: { apiKey: APIKey }) {
   const status = getApiKeyStatus(apiKey);
   switch (status) {
     case 'active':
-      return <Badge className="border-green-500 bg-green-500/10 text-green-700">Active</Badge>;
+      return (
+        <Badge variant="outline" className="text-status-completed-foreground">
+          Active
+        </Badge>
+      );
     case 'revoked':
-      return <Badge variant="destructive">Revoked</Badge>;
+      return (
+        <Badge variant="outline" className="text-status-failed-text">
+          Revoked
+        </Badge>
+      );
     case 'expired':
       return (
         <Badge variant="outline" className="text-muted-foreground">
@@ -35,6 +50,18 @@ function ApiKeyStatusBadge({ apiKey }: { apiKey: APIKey }) {
 }
 
 function ApiKeysListContent() {
+  const queueScoped = isQueueScopedKey(useAuthStore((s) => s.user?.queues));
+  return queueScoped ? (
+    <div className="stack-y-6">
+      <PageHeader title="API Keys" description="Manage API keys for programmatic access" />
+      <NeedsUnrestrictedKey>API keys cannot be managed from here.</NeedsUnrestrictedKey>
+    </div>
+  ) : (
+    <ApiKeysManager />
+  );
+}
+
+function ApiKeysManager() {
   const queryClient = useQueryClient();
   const currentKeyId = useAuthStore((s) => s.user?.api_key_id);
   const [editingKey, setEditingKey] = useState<APIKey | null>(null);
@@ -42,12 +69,19 @@ function ApiKeysListContent() {
 
   const {
     data: keyList,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.apiKeys.list(),
     queryFn: () => apiKeysAPI.list(),
+  });
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: keyList,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
   const apiKeys = keyList?.keys;
   // A repeated full page is only the newest 100. Do not call that slice the total.
@@ -56,7 +90,9 @@ function ApiKeysListContent() {
   const revokeMutation = useMutation({
     mutationFn: (id: string) => apiKeysAPI.revoke(id),
     onSuccess: () => {
-      toast.success('API key revoked', { description: 'The key has been permanently invalidated' });
+      toast.success('API key revoked', {
+        description: 'It stopped working. Edit can switch it back on.',
+      });
       queryClient.invalidateQueries({ queryKey: queryKeys.apiKeys.all });
     },
     onError: (error) => {
@@ -90,8 +126,8 @@ function ApiKeysListContent() {
       return;
     }
     const message = apiKey.is_system
-      ? `Revoke system API key "${apiKey.name}"? This key was created for dashboard sign-in. Revoking it ends dashboard sessions and you will need to sign in again. This action cannot be undone.`
-      : `Revoke API key "${apiKey.name}"? This action cannot be undone and will immediately invalidate the key.`;
+      ? `Revoke system API key "${apiKey.name}"? This key was created for dashboard sign-in. Revoking it ends dashboard sessions and you will need to sign in again.`
+      : `Revoke API key "${apiKey.name}"? Everything that uses it stops working at once. The key can be switched back on later with Edit, by anyone who signs in with an unrestricted key.`;
     if (confirm(message)) {
       revokeMutation.mutate(apiKey.id);
     }
@@ -101,113 +137,62 @@ function ApiKeysListContent() {
   const activeKeys = apiKeys?.filter((k) => getApiKeyStatus(k) === 'active').length || 0;
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">API Keys</h1>
-          <p className="text-muted-foreground">Manage API keys for programmatic access</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-          <CreateApiKeyDialog
-            onSuccess={() => {
-              refetch();
-            }}
-          />
-        </div>
-      </div>
+    <div className="stack-y-6">
+      <PageHeader
+        title="API Keys"
+        description="Manage API keys for programmatic access"
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+            <CreateApiKeyDialog
+              onSuccess={() => {
+                refetch();
+              }}
+            />
+          </>
+        }
+      />
 
-      {/* Summary Card */}
       {!isLoading && apiKeys && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="bg-primary/10 rounded-lg p-2">
-                  <Key className="h-5 w-5 text-primary" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">
-                    {newestOnly ? 'Newest keys' : 'Total Keys'}
-                  </p>
-                  <p className="text-2xl font-bold">{apiKeys.length}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-green-500/10 p-2">
-                  <Shield className="h-5 w-5 text-green-600" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">
-                    {newestOnly ? 'Active shown' : 'Active'}
-                  </p>
-                  <p className="text-2xl font-bold text-green-600">{activeKeys}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="rounded-lg bg-gray-500/10 p-2">
-                  <Clock className="h-5 w-5 text-gray-600" />
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">
-                    {newestOnly ? 'Revoked/Expired shown' : 'Revoked/Expired'}
-                  </p>
-                  <p className="text-2xl font-bold text-gray-600">{apiKeys.length - activeKeys}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+        <Figures className="grid-cols-3">
+          <Figure label={newestOnly ? 'Newest keys' : 'Total Keys'} value={apiKeys.length} />
+          <Figure label={newestOnly ? 'Active shown' : 'Active'} value={activeKeys} />
+          <Figure
+            label={newestOnly ? 'Revoked/Expired shown' : 'Revoked/Expired'}
+            value={apiKeys.length - activeKeys}
+          />
+        </Figures>
       )}
 
       {newestOnly && (
-        <p role="status" className="text-sm text-amber-700">
+        <p role="status" className="text-sm text-status-warning-foreground">
           Only the newest {API_KEYS_PAGE_SIZE} are shown.
         </p>
       )}
 
-      {/* Important Notice */}
-      <Card className="border-amber-500/50 bg-amber-500/5">
-        <CardContent className="p-4">
-          <div className="flex gap-3">
-            <Shield className="mt-0.5 h-5 w-5 flex-shrink-0 text-amber-600" />
-            <div>
-              <p className="text-sm font-medium text-amber-700">Security Notice</p>
-              <p className="text-sm text-amber-600/80">
-                API keys are only shown once when created. Store them securely and never expose them
-                in client-side code or version control.
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <Note>
+        API keys are only shown once when created. Store them securely and never expose them in
+        client-side code or version control.
+      </Note>
+
+      <RefreshFailed error={refreshError} />
 
       {/* API Keys List */}
       <Card>
         <CardContent className="p-0">
           {isLoading ? (
-            <div className="space-y-3 p-4">
+            <div className="stack-y-3 p-4">
               {[1, 2, 3, 4, 5].map((i) => (
                 <Skeleton key={i} className="h-20 w-full" />
               ))}
             </div>
-          ) : error ? (
+          ) : loadError ? (
             <div className="p-8 text-center">
               <p className="text-destructive">Failed to load API keys</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {error instanceof Error ? error.message : 'An error occurred'}
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">{loadError.message}</p>
             </div>
           ) : !apiKeys || apiKeys.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground">
@@ -218,11 +203,11 @@ function ApiKeysListContent() {
           ) : (
             <div className="divide-y">
               {apiKeys.map((apiKey) => (
-                <div key={apiKey.id} className="hover:bg-muted/30 p-6 transition-colors">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="mb-2 flex items-center gap-3">
-                        <span className="text-lg font-semibold">{apiKey.name}</span>
+                <div key={apiKey.id} className="px-5 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                    <div className="min-w-0 flex-1 basis-72">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold break-all">{apiKey.name}</span>
                         <ApiKeyStatusBadge apiKey={apiKey} />
                         {currentKeyId === apiKey.id && (
                           <Badge variant="outline" title="The key behind this dashboard session">
@@ -239,10 +224,9 @@ function ApiKeysListContent() {
                         )}
                       </div>
 
-                      <div className="mt-3 flex items-center gap-6">
-                        <div>
-                          <p className="text-xs text-muted-foreground">Queue Access</p>
-                          <div className="mt-1 flex flex-wrap gap-1">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+                        <Fact label="Queue Access">
+                          <span className="flex flex-wrap gap-1">
                             {/* No queues means every queue (the create dialog's "leave empty") */}
                             {apiKey.queues.length === 0 && (
                               <Badge variant="outline" className="font-mono text-xs">
@@ -259,17 +243,14 @@ function ApiKeysListContent() {
                                 +{apiKey.queues.length - 3} more
                               </Badge>
                             )}
-                          </div>
-                        </div>
+                          </span>
+                        </Fact>
                         {apiKey.rate_limit && (
-                          <div>
-                            <p className="text-xs text-muted-foreground">Rate Limit</p>
-                            <p className="mt-1 text-sm">{apiKey.rate_limit} requests/min</p>
-                          </div>
+                          <Fact label="Rate Limit">{apiKey.rate_limit} requests/min</Fact>
                         )}
                       </div>
 
-                      <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                         <span>Created {formatRelativeTime(apiKey.created_at)}</span>
                         {apiKey.last_used && (
                           <span title="Recorded at most once every 5 minutes, so a key in active use can look idle for up to 5 minutes.">
@@ -283,19 +264,19 @@ function ApiKeysListContent() {
                       </div>
                     </div>
 
-                    <div className="ml-4 flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => setEditingKey(apiKey)}
                         title="Rename this key or switch it on or off"
                       >
-                        <Pencil className="mr-2 h-4 w-4" />
+                        <Pencil className="h-4 w-4" />
                         Edit
                       </Button>
                       {apiKey.is_active && (
                         <Button
-                          variant="destructive"
+                          variant="danger"
                           size="sm"
                           onClick={() => handleRevoke(apiKey)}
                           disabled={
@@ -309,7 +290,7 @@ function ApiKeysListContent() {
                               : undefined
                           }
                         >
-                          <Trash2 className="mr-2 h-4 w-4" />
+                          <Trash2 className="h-4 w-4" />
                           Revoke
                         </Button>
                       )}

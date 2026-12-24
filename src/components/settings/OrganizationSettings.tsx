@@ -10,6 +10,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { DangerConfirmDialog } from '@/components/ui/danger-confirm-dialog';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { apiKeysAPI, getApiKeyStatus } from '@/lib/api/api-keys';
 import { organizationsAPI } from '@/lib/api/organizations';
 import type { UpdateOrganizationRequest } from '@/lib/api/organizations';
 import type { Organization } from '@/lib/types';
@@ -18,14 +21,13 @@ import { queryKeys } from '@/lib/query-client';
 import { formatRelativeTime } from '@/lib/utils/format';
 import { copyText } from '@/lib/utils/clipboard';
 import { isQueueScopedKey, isUnrestrictedKey } from '@/lib/utils/key-scope';
+import { organizationNameError } from '@/lib/utils/organization-rules';
 import { APIError } from '@/lib/api/client';
 import { InlineError } from '@/components/ui/inline-error';
 import {
   Save,
   Loader2,
   Building,
-  Users,
-  Webhook,
   Copy,
   RefreshCw,
   Eye,
@@ -56,6 +58,7 @@ export function BillingEmailVerification({ org }: { org: Organization }) {
   const queryClient = useQueryClient();
   // A new billing email that waits for its code while the verified one stays the sign-in email.
   const pending = org.pending_billing_email ?? null;
+  const queueScoped = isQueueScopedKey(useAuthStore((s) => s.user?.queues));
   const [codeSentTo, setCodeSentTo] = useState<string | null>(null);
   const [code, setCode] = useState('');
 
@@ -101,9 +104,9 @@ export function BillingEmailVerification({ org }: { org: Organization }) {
     );
   }
 
-  const trimmed = code.trim();
+  const complete = code.length === 6;
   return (
-    <div className="mt-2 space-y-2" data-testid="billing-email-unverified">
+    <div className="stack-y-2 mt-2" data-testid="billing-email-unverified">
       {pending ? (
         <p className="text-sm text-muted-foreground" data-testid="billing-email-pending">
           {org.billing_email_verified_at && org.billing_email ? (
@@ -124,14 +127,14 @@ export function BillingEmailVerification({ org }: { org: Organization }) {
           the code we send there.
         </p>
       )}
-      {codeSentTo === null ? (
+      {queueScoped ? null : codeSentTo === null ? (
         <Button
           variant="outline"
           size="sm"
           onClick={() => sendMutation.mutate()}
           disabled={sendMutation.isPending}
         >
-          {sendMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          {sendMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
           Send confirmation code
         </Button>
       ) : (
@@ -139,25 +142,21 @@ export function BillingEmailVerification({ org }: { org: Organization }) {
           className="flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (/^\d{6}$/.test(trimmed)) verifyMutation.mutate(trimmed);
+            if (complete) verifyMutation.mutate(code);
           }}
         >
           <Input
             aria-label="Confirmation code"
             inputMode="numeric"
             autoComplete="one-time-code"
-            maxLength={6}
             placeholder="6-digit code"
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            // Pasted codes come with spaces; a maxLength would cut them.
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
             className="w-36 font-mono"
           />
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!/^\d{6}$/.test(trimmed) || verifyMutation.isPending}
-          >
-            {verifyMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          <Button type="submit" size="sm" disabled={!complete || verifyMutation.isPending}>
+            {verifyMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             Confirm
           </Button>
           <span className="text-xs text-muted-foreground">Sent to {codeSentTo}</span>
@@ -200,9 +199,10 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
 
   const regenerateMutation = useMutation({
     mutationFn: () => organizationsAPI.regenerateWebhookToken(),
-    onSuccess: () => {
+    onSuccess: (created) => {
       toast.success('Webhook token regenerated');
-      queryClient.invalidateQueries({ queryKey: ['webhook-token', orgId] });
+      // The old token is dead: never show it, or offer to copy it, while a refetch runs.
+      queryClient.setQueryData(['webhook-token', orgId], created);
       setShowToken(true);
     },
     onError: (error) => {
@@ -234,21 +234,18 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Webhook className="h-5 w-5" />
-          Incoming Webhooks
-        </CardTitle>
+        <CardTitle>Incoming Webhooks</CardTitle>
         <CardDescription>
           Configure authentication for external services to send webhooks to your organization
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="stack-y-4">
         {isLoading ? (
-          <div className="space-y-3">
+          <div className="stack-y-3">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
           </div>
-        ) : error ? (
+        ) : !webhookData && error ? (
           // The token may well exist: a failed read must not say "no token" and invite a
           // regenerate that would break every sender using the live token.
           <InlineError
@@ -261,10 +258,11 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
         ) : (
           <>
             {/* Webhook URL */}
-            <div className="space-y-2">
-              <Label>Webhook URL</Label>
+            <div className="stack-y-2">
+              <Label htmlFor="webhook-url">Webhook URL</Label>
               <div className="flex gap-2">
                 <Input
+                  id="webhook-url"
                   value={webhookData?.webhook_url || ''}
                   readOnly
                   className="font-mono text-sm"
@@ -284,17 +282,23 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
             </div>
 
             {/* Webhook Token */}
-            <div className="space-y-2">
-              <Label>Webhook Token</Label>
+            <div className="stack-y-2">
+              <Label htmlFor="webhook-token">Webhook Token</Label>
               {webhookData?.webhook_token ? (
                 <>
                   <div className="flex gap-2">
                     <Input
+                      id="webhook-token"
                       value={showToken ? webhookData.webhook_token : maskedToken || ''}
                       readOnly
                       className="font-mono text-sm"
                     />
-                    <Button variant="outline" size="icon" onClick={() => setShowToken(!showToken)}>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      aria-label={showToken ? 'Hide webhook token' : 'Show webhook token'}
+                      onClick={() => setShowToken(!showToken)}
+                    >
                       {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </Button>
                     <Button
@@ -320,8 +324,8 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
                   </p>
                 </>
               ) : (
-                <div className="rounded-md border border-yellow-500/30 bg-yellow-500/10 p-3">
-                  <p className="text-sm text-yellow-700 dark:text-yellow-400">
+                <div className="rounded-md border border-status-warning/40 bg-amber-50 p-3">
+                  <p className="text-sm text-status-warning-foreground">
                     ⚠️ No webhook token configured. Incoming webhooks are blocked until you
                     regenerate a token.
                   </p>
@@ -335,9 +339,9 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
                 <AlertDialogTrigger asChild>
                   <Button variant="outline" disabled={regenerateMutation.isPending}>
                     {regenerateMutation.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <RefreshCw className="mr-2 h-4 w-4" />
+                      <RefreshCw className="h-4 w-4" />
                     )}
                     Regenerate Token
                   </Button>
@@ -416,19 +420,16 @@ export function DeleteOrganizationSection({ org }: { org: Organization }) {
   });
 
   return (
-    <Card className="border-destructive/50" data-testid="delete-organization">
+    <Card data-testid="delete-organization">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-destructive">
-          <Trash2 className="h-5 w-5" />
-          Delete organization
-        </CardTitle>
+        <CardTitle className="text-status-failed-text">Delete organization</CardTitle>
         <CardDescription>
           Permanently deletes <strong>{org.name}</strong> with its jobs, queues, schedules, API keys
           and webhooks. This cannot be undone.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+      <CardContent className="stack-y-4">
+        <ul className="stack-y-1 list-disc pl-5 text-sm text-muted-foreground">
           <li>
             Nothing is deleted while the organization has active jobs (pending, scheduled or
             processing), registered workers that are not offline, or active schedules. Cancel the
@@ -449,14 +450,14 @@ export function DeleteOrganizationSection({ org }: { org: Organization }) {
         )}
 
         <Button
-          variant="destructive"
+          variant="danger"
           onClick={() => {
             setError(null);
             setOpen(true);
           }}
           disabled={deleteMutation.isPending}
         >
-          <Trash2 className="mr-2 h-4 w-4" />
+          <Trash2 className="h-4 w-4" />
           Delete organization
         </Button>
       </CardContent>
@@ -505,26 +506,48 @@ function OrganizationSettingsContent() {
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [billingEmail, setBillingEmail] = useState('');
+  const [formError, setFormError] = useState('');
 
-  const { data: org, isLoading: orgLoading } = useQuery({
+  const {
+    data: org,
+    isLoading: orgPendingLoad,
+    error: orgError,
+    refetch: refetchOrg,
+    isFetching: orgFetching,
+    errorUpdateCount: orgErrorCount,
+  } = useQuery({
     queryKey: queryKeys.organizations.detail(orgId || ''),
     queryFn: () => organizationsAPI.get(orgId!),
     enabled: !!orgId,
   });
+  const {
+    loadError: orgLoadError,
+    refreshError: orgRefreshError,
+    isLoading: orgLoading,
+  } = useQueryOutcome({
+    data: org,
+    error: orgError,
+    isLoading: orgPendingLoad,
+    errorUpdateCount: orgErrorCount,
+  });
 
-  // That route is the active-key count, and it answers 403 for a queue-scoped
-  // key. Skip it then. A 403 (or any other failure) must not render as 0 keys.
+  // The same list and the same meaning of "active" as the API keys page. It answers 403 for a
+  // queue-scoped key: skip it then. A failure must not render as 0 keys.
   const queueScoped = isQueueScopedKey(keyQueues);
   const {
-    data: members,
-    isLoading: membersLoading,
-    isError: membersUnavailable,
+    data: keyList,
+    isLoading: keysLoading,
+    isError: keysUnavailable,
   } = useQuery({
-    queryKey: queryKeys.organizations.members(orgId || ''),
-    queryFn: () => organizationsAPI.getMembers(orgId!),
+    queryKey: queryKeys.apiKeys.list(),
+    queryFn: () => apiKeysAPI.list(),
     enabled: !!orgId && !queueScoped,
   });
-  const activeKeyCountUnavailable = queueScoped || membersUnavailable;
+  const activeKeyCount = keyList
+    ? `${keyList.keys.filter((key) => getApiKeyStatus(key) === 'active').length}${keyList.newestOnly ? '+' : ''}`
+    : null;
+  const activeKeyCountUnavailable = queueScoped || (keysUnavailable && !keyList);
 
   const updateMutation = useMutation({
     mutationFn: (data: UpdateOrganizationRequest) => organizationsAPI.update(orgId!, data),
@@ -550,21 +573,42 @@ function OrganizationSettingsContent() {
     if (org) {
       setName(org.name);
       setDescription(org.description ?? '');
+      setBillingEmail(org.pending_billing_email ?? org.billing_email ?? '');
+      setFormError('');
       setIsEditing(true);
     }
   };
 
   const handleSave = () => {
-    updateMutation.mutate({
-      name: name.trim(),
-      description: description.trim(),
-    });
+    if (!org) return;
+    const nextName = name.trim();
+    const nextEmail = billingEmail.trim();
+    const nameError = nextName === org.name ? null : organizationNameError(nextName);
+    if (nameError) return setFormError(nameError);
+    // Only what changed is sent: the address decides who can sign in by email.
+    const changes: UpdateOrganizationRequest = {};
+    if (nextName !== org.name) changes.name = nextName;
+    if (description.trim() !== (org.description ?? '').trim()) {
+      changes.description = description.trim();
+    }
+    if (nextEmail !== (org.pending_billing_email ?? org.billing_email ?? '')) {
+      if (!nextEmail) return setFormError('The billing email can be changed, but not removed.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+        return setFormError('The billing email is not a valid address.');
+      }
+      changes.billing_email = nextEmail;
+    }
+    setFormError('');
+    if (Object.keys(changes).length === 0) return setIsEditing(false);
+    updateMutation.mutate(changes);
   };
 
   const handleCancel = () => {
     setIsEditing(false);
     setName('');
     setDescription('');
+    setBillingEmail('');
+    setFormError('');
   };
 
   if (!orgId) {
@@ -574,7 +618,7 @@ function OrganizationSettingsContent() {
     // "no organization" copy in normal flows.
     if (accessToken) {
       return (
-        <div className="space-y-4 p-8">
+        <div className="stack-y-4 p-8">
           <Skeleton className="h-10 w-64" />
           <Skeleton className="h-40 w-full" />
           <Skeleton className="h-40 w-full" />
@@ -592,21 +636,23 @@ function OrganizationSettingsContent() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Organization Settings</h1>
-        <p className="text-muted-foreground">Organization details and who can access it</p>
+        <h1 className="text-2xl font-semibold tracking-tight">Organization Settings</h1>
+        <p className="text-sm text-muted-foreground">Organization details and who can access it</p>
       </div>
+
+      <RefreshFailed error={orgRefreshError} />
 
       {/* Organization Details */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="stack-y-0 flex flex-row flex-wrap items-center justify-between gap-4">
           <div>
             <CardTitle>Organization Details</CardTitle>
             <CardDescription>Basic information about your organization</CardDescription>
           </div>
-          {!isEditing ? (
-            <Button variant="outline" size="sm" onClick={handleEdit}>
+          {queueScoped ? null : !isEditing ? (
+            <Button variant="outline" size="sm" onClick={handleEdit} disabled={!org}>
               Edit
             </Button>
           ) : (
@@ -616,23 +662,29 @@ function OrganizationSettingsContent() {
               </Button>
               <Button size="sm" onClick={handleSave} disabled={updateMutation.isPending}>
                 {updateMutation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Save className="mr-2 h-4 w-4" />
+                  <Save className="h-4 w-4" />
                 )}
                 Save
               </Button>
             </div>
           )}
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="stack-y-4">
           {orgLoading ? (
-            <div className="space-y-4">
+            <div className="stack-y-4">
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-20 w-full" />
             </div>
           ) : org ? (
             <>
+              {formError && (
+                <Alert variant="destructive">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription>{formError}</AlertDescription>
+                </Alert>
+              )}
               <div className="grid gap-2">
                 <Label htmlFor="org-name">Organization Name</Label>
                 {isEditing ? (
@@ -664,20 +716,44 @@ function OrganizationSettingsContent() {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-4 border-t pt-4">
+              {isEditing && (
+                <div className="grid gap-2">
+                  <Label htmlFor="org-billing-email">Billing Email</Label>
+                  <Input
+                    id="org-billing-email"
+                    type="email"
+                    autoComplete="email"
+                    value={billingEmail}
+                    onChange={(e) => setBillingEmail(e.target.value)}
+                    placeholder="billing@example.com"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Also the address for signing in with an email code. A new address works once you
+                    confirm it under Access below
+                    {org.billing_email && org.billing_email_verified_at
+                      ? `; ${org.billing_email} stays in use until then`
+                      : ''}
+                    .
+                  </p>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 border-t pt-4 sm:grid-cols-2">
                 <div>
                   <Label className="text-muted-foreground">Slug</Label>
                   <p className="font-mono text-sm">{org.slug}</p>
                 </div>
                 <div>
                   <Label className="text-muted-foreground">Plan</Label>
-                  <Badge variant="outline" className="mt-1">
-                    {org.plan_tier.charAt(0).toUpperCase() + org.plan_tier.slice(1)}
-                  </Badge>
+                  <div className="mt-1">
+                    <Badge variant="outline">
+                      {org.plan_tier.charAt(0).toUpperCase() + org.plan_tier.slice(1)}
+                    </Badge>
+                  </div>
                 </div>
                 <div>
                   <Label className="text-muted-foreground">Billing Email</Label>
-                  <p className="text-sm font-medium">{org.billing_email || 'Not set'}</p>
+                  <p className="text-sm font-medium break-all">{org.billing_email || 'Not set'}</p>
                   {org.pending_billing_email && (
                     <p className="text-xs text-muted-foreground">
                       Pending confirmation: {org.pending_billing_email}
@@ -690,38 +766,48 @@ function OrganizationSettingsContent() {
                 </div>
               </div>
             </>
-          ) : null}
+          ) : (
+            <InlineError
+              compact
+              title="Could not load the organization"
+              error={orgLoadError}
+              onRetry={() => refetchOrg()}
+              isRetrying={orgFetching}
+            />
+          )}
         </CardContent>
       </Card>
 
       {/* Usage & Limits */}
       <UsageWidget />
 
-      {/* Members */}
       {/* Access. Spooled has no per-person user accounts: the members endpoint
           returns the org's active API keys, and listing them here as "people"
           showed key names like "Initial Admin Key" as members. */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Users className="h-5 w-5" />
-            Access
-          </CardTitle>
+          <CardTitle>Access</CardTitle>
           <CardDescription>
             Spooled has no per-person accounts. Signing in to the dashboard uses an email code sent
             to the billing email; everything else authenticates with an API key.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="stack-y-4">
           <div>
             <p className="text-sm text-muted-foreground">Sign-in email</p>
-            <p className="text-sm font-medium">{org?.billing_email || 'Not set'}</p>
-            {org && <BillingEmailVerification org={org} />}
+            <p className="text-sm font-medium">{org ? org.billing_email || 'Not set' : '—'}</p>
+            {org && (
+              // Another address starts over: a code sent to the old one does not confirm it.
+              <BillingEmailVerification
+                key={org.pending_billing_email ?? org.billing_email}
+                org={org}
+              />
+            )}
           </div>
           <div className="flex items-center justify-between gap-4">
             <div>
               <p className="text-sm text-muted-foreground">Active API keys</p>
-              {membersLoading ? (
+              {keysLoading ? (
                 <Skeleton className="mt-1 h-5 w-10" />
               ) : (
                 <p
@@ -729,13 +815,15 @@ function OrganizationSettingsContent() {
                   data-testid="active-api-key-count"
                   title={activeKeyCountUnavailable ? 'Not available for this session' : undefined}
                 >
-                  {activeKeyCountUnavailable ? 'Unavailable' : (members?.length ?? 0)}
+                  {activeKeyCountUnavailable ? 'Unavailable' : (activeKeyCount ?? '—')}
                 </p>
               )}
             </div>
-            <Button asChild variant="outline" size="sm">
-              <a href="/settings/api-keys">Manage API keys</a>
-            </Button>
+            {!queueScoped && (
+              <Button asChild variant="outline" size="sm">
+                <a href="/settings/api-keys">Manage API keys</a>
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>

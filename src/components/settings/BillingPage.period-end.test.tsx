@@ -47,23 +47,58 @@ describe('BillingPage period end', () => {
       expect(screen.getByText(/subscription has been canceled/i)).toBeInTheDocument()
     );
     expect(screen.queryByText(/Next billing date/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Renews in/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Renews')).not.toBeInTheDocument();
   });
 
   it('shows the next billing date of a live subscription', async () => {
     billingStatus({});
     render(<BillingPage />);
     expect(await screen.findByText('Next billing date')).toBeInTheDocument();
-    expect(screen.getByText('Renews in')).toBeInTheDocument();
+    expect(screen.getByText('Renews')).toBeInTheDocument();
   });
 
   it('says the subscription ends, not renews, when it cancels at the period end', async () => {
     billingStatus({ stripe_cancel_at_period_end: true });
     render(<BillingPage />);
     expect(await screen.findByText('Ends on')).toBeInTheDocument();
-    expect(screen.getByText('Ends in')).toBeInTheDocument();
+    expect(screen.getByText('Ends')).toBeInTheDocument();
     expect(screen.queryByText(/Next billing date/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Renews in/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Renews')).not.toBeInTheDocument();
     expect(screen.getByText(/will cancel at the end of this billing period/i)).toBeInTheDocument();
+  });
+
+  it('names the plan of an organization that has it without a subscription', async () => {
+    billingStatus({
+      plan_tier: 'enterprise',
+      stripe_subscription_id: null,
+      stripe_subscription_status: null,
+      stripe_current_period_end: null,
+    });
+    render(<BillingPage />);
+    expect(
+      await screen.findByText(
+        'This organization is on the Enterprise plan, without a Stripe subscription.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/free plan/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['paused', 'Your subscription is paused.'],
+    ['incomplete_expired', 'Your subscription was never paid and has expired.'],
+  ])('knows the state %s', async (status, text) => {
+    billingStatus({ stripe_subscription_status: status });
+    render(<BillingPage />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('says that an overdue renewal was due, not that it renews in the past', async () => {
+    billingStatus({
+      stripe_subscription_status: 'past_due',
+      stripe_current_period_end: '2024-09-01T00:00:00Z',
+    });
+    render(<BillingPage />);
+    expect(await screen.findByText('Was due')).toBeInTheDocument();
+    expect(screen.queryByText('Renews')).not.toBeInTheDocument();
   });
 });

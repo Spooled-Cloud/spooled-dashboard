@@ -3,10 +3,14 @@
  * This file runs before all tests
  */
 
-import '@testing-library/jest-dom';
-import { cleanup } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, beforeAll, afterAll, vi } from 'vitest';
 import { server } from './mocks/server';
+
+// `findBy...` and `waitFor` return as soon as the condition holds. The limit only decides how long
+// a busy machine may take, and one second is too short for several files side by side.
+configure({ asyncUtilTimeout: 10_000 });
 
 // Mock window.matchMedia
 Object.defineProperty(window, 'matchMedia', {
@@ -23,12 +27,13 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-// Mock ResizeObserver
-global.ResizeObserver = vi.fn().mockImplementation(() => ({
-  observe: vi.fn(),
-  unobserve: vi.fn(),
-  disconnect: vi.fn(),
-}));
+// jsdom has neither of the two.
+global.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView ??= () => {};
 
 // Mock IntersectionObserver
 global.IntersectionObserver = vi.fn().mockImplementation(() => ({
@@ -51,7 +56,7 @@ Object.defineProperty(window, 'localStorage', { value: localStorageMock });
 
 // Setup MSW
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: 'warn' });
+  server.listen({ onUnhandledFrame: 'warn' });
 });
 
 afterEach(() => {

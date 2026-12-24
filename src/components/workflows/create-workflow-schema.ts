@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+// Zod tries `new Function` for speed. The page's security policy refuses it, and says so in the
+// console each time.
+z.config({ jitless: true });
+
 export const workflowJobSchema = z.object({
   /** Stable id of the job inside the form; never sent. */
   tempId: z.string(),
@@ -8,7 +12,7 @@ export const workflowJobSchema = z.object({
     .trim()
     .min(1, 'Job key is required')
     .regex(/^[a-zA-Z0-9_-]+$/, 'Key may only contain letters, numbers, underscores, and hyphens'),
-  queue_name: z.string().min(1, 'Queue is required'),
+  queue_name: z.string().trim().min(1, 'Queue is required'),
   job_type: z.string().trim().min(1, 'Job type is required'),
   /**
    * The `tempId`s of the jobs this one depends on, not their keys: a key can be renamed while

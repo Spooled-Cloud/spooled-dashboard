@@ -211,3 +211,37 @@ describe('JobDetailsPage timeline from GET /jobs/{id}/history', () => {
     expect(await screen.findByText('Showing the first 100 recorded events.')).toBeInTheDocument();
   });
 });
+
+describe('a job that does not exist', () => {
+  it('is asked for once, without polling and without a live stream', async () => {
+    await mockAuthenticatedState();
+    queryClient.clear();
+    const streams = vi.fn();
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        constructor(url: string) {
+          streams(url);
+        }
+        addEventListener() {}
+        close() {}
+      }
+    );
+    let requests = 0;
+    server.use(
+      http.get('https://api.spooled.cloud/api/v1/jobs/:id', () => {
+        requests++;
+        return HttpResponse.json({ code: 'NOT_FOUND', message: 'Job not found' }, { status: 404 });
+      })
+    );
+    render(<JobDetailsPage jobId="nope" />);
+    expect(await screen.findByText('Failed to load job')).toBeInTheDocument();
+
+    const [query] = queryClient.getQueryCache().findAll({ queryKey: ['jobs', 'detail', 'nope'] });
+    const interval = query.observers[0].options.refetchInterval;
+    expect(typeof interval === 'function' ? interval(query) : interval).toBe(false);
+    expect(requests).toBe(1);
+    expect(streams).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

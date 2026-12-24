@@ -8,6 +8,8 @@ interface PageHeaderProps {
   children?: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
+  /** Stands on the title's line. */
+  badge?: React.ReactNode;
   /** Show back button if provided */
   backHref?: string;
   backLabel?: string;
@@ -21,6 +23,7 @@ export function PageHeader({
   className,
   backHref,
   backLabel = 'Back',
+  badge,
 }: PageHeaderProps) {
   return (
     <motion.div
@@ -32,7 +35,7 @@ export function PageHeader({
         className
       )}
     >
-      <div className="space-y-1">
+      <div className="stack-y-1">
         {backHref && (
           <a
             href={backHref}
@@ -55,10 +58,11 @@ export function PageHeader({
             {backLabel}
           </a>
         )}
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
-        {description && (
-          <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">{description}</p>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          {badge}
+        </div>
+        {description && <p className="max-w-2xl text-sm text-muted-foreground">{description}</p>}
         {children}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

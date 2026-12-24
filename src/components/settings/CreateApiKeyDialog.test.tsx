@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import userEvent from '@testing-library/user-event';
+import { fireEvent } from '@testing-library/react';
 import { render, screen, waitFor, mockAuthenticatedState } from '@/test/utils';
 import { server } from '@/test/mocks/server';
 import { CreateApiKeyDialog } from './CreateApiKeyDialog';
@@ -103,5 +104,86 @@ describe('CreateApiKeyDialog', () => {
     const user = userEvent.setup();
     await openDialog(user);
     expect(screen.getByText('orders.*')).toBeInTheDocument();
+  });
+
+  describe('the key that is shown once', () => {
+    async function createKey() {
+      const user = userEvent.setup();
+      const name = await openDialog(user);
+      await user.type(name, 'ci');
+      await user.click(screen.getAllByRole('button', { name: /create api key/i }).pop()!);
+      const field = (await screen.findByLabelText('API Key')) as HTMLInputElement;
+      return { user, field };
+    }
+
+    it('stays when Esc is pressed before it was copied', async () => {
+      const { user, field } = await createKey();
+      await user.keyboard('{Escape}');
+
+      expect(field).toBeInTheDocument();
+      expect(screen.getByText(/have not copied this key yet/i)).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(field).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Close without copying' }));
+      await waitFor(() => expect(field).not.toBeInTheDocument());
+    });
+
+    it('closes at once after it was copied, with the button or by hand', async () => {
+      const { user, field } = await createKey();
+      fireEvent.copy(field);
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(field).not.toBeInTheDocument());
+    });
+  });
+
+  it('stays open while the key is being made', async () => {
+    let answer = () => {};
+    server.use(
+      http.post(`${API_BASE}/api/v1/api-keys`, async () => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return HttpResponse.json(
+          { id: 'k', name: 'ci', key: 'sp_test_abc', created_at: '2026-10-11T00:00:00Z' },
+          { status: 201 }
+        );
+      })
+    );
+    const user = userEvent.setup();
+    await user.type(await openDialog(user), 'ci');
+    await user.click(screen.getAllByRole('button', { name: /create api key/i }).pop()!);
+    await screen.findByText('Creating...');
+    await user.keyboard('{Escape}');
+    answer();
+    expect(await screen.findByLabelText('API Key')).toHaveValue('sp_test_abc');
+  });
+
+  it('refuses a name the API refuses, and does not suggest one', async () => {
+    let called = false;
+    server.use(
+      http.post(`${API_BASE}/api/v1/api-keys`, () => {
+        called = true;
+        return HttpResponse.json({ code: 'VALIDATION_ERROR', message: 'no' }, { status: 400 });
+      })
+    );
+    const user = userEvent.setup();
+    const name = await openDialog(user);
+    expect(name.getAttribute('placeholder')).not.toContain('/');
+    await user.type(name, 'CI/CD Pipeline');
+    await user.click(screen.getAllByRole('button', { name: /create api key/i }).pop()!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('can only contain letters');
+    expect(called).toBe(false);
+  });
+
+  it('forgets what was typed when it is cancelled', async () => {
+    const user = userEvent.setup();
+    const name = await openDialog(user);
+    await user.type(name, 'CI/CD');
+    await user.click(screen.getAllByRole('button', { name: /create api key/i }).pop()!);
+    await screen.findByRole('alert');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: /create api key/i }));
+    expect(await screen.findByLabelText(/key name/i)).toHaveValue('');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

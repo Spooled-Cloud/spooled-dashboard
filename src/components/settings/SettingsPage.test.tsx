@@ -20,14 +20,17 @@ describe('SettingsPage', () => {
     });
   });
 
-  it('should display grouped sections', async () => {
+  it('lists the five settings pages, each as one link', async () => {
     render(<SettingsPage />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Organization' })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'Access' })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'Session & profile' })).toBeInTheDocument();
-      expect(screen.getByRole('heading', { name: 'Billing' })).toBeInTheDocument();
+      expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+        '/settings/organization',
+        '/settings/api-keys',
+        '/settings/webhooks',
+        '/settings/profile',
+        '/settings/billing',
+      ]);
     });
   });
 

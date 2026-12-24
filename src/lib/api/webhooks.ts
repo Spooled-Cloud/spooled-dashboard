@@ -49,6 +49,29 @@ export function isAutoDisabled(webhook: Webhook): boolean {
   return !webhook.enabled && webhook.last_status === 'auto_disabled';
 }
 
+/** Hosts whose webhook address is itself the permission to post. */
+const SECRET_URL_HOSTS =
+  /(^|\.)(hooks\.slack\.com|discord(app)?\.com|webhook\.office\.com|logic\.azure\.com)$/;
+
+/**
+ * The address for the list. Slack, Discord and Teams put the posting secret into the path, and
+ * others into the query, so those parts stay out of a page that is shown on shared screens.
+ * The edit form has the full address.
+ */
+export function webhookUrlForDisplay(webhook: Pick<Webhook, 'url' | 'format'>): string {
+  let url: URL;
+  try {
+    url = new URL(webhook.url);
+  } catch {
+    return webhook.url;
+  }
+  const isChat = Boolean(webhook.format && webhook.format !== DEFAULT_WEBHOOK_FORMAT);
+  if (isChat || SECRET_URL_HOSTS.test(url.hostname)) {
+    return `${url.origin}/…${webhook.url.slice(-4)}`;
+  }
+  return url.search ? `${url.origin}${url.pathname}?…` : webhook.url;
+}
+
 export type WebhookEvent =
   | 'job.created'
   | 'job.started'

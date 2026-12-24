@@ -60,8 +60,9 @@ export function normalizeDashboardData(data: DashboardData): DashboardData {
   };
 }
 
-export function useDashboard() {
+export function useDashboard({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: queryKeys.dashboard.overview(),
     queryFn: async () => {
       const data = await dashboardAPI.getOverview();

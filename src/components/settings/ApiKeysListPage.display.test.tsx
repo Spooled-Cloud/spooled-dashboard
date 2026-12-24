@@ -60,7 +60,7 @@ describe('API keys list against real key shapes', () => {
     render(<ApiKeysListPage />);
     await screen.findByText('Old');
     expect(screen.getByText('Expired')).toBeInTheDocument();
-    const activeLabel = screen.getByText('Active', { selector: 'p' });
+    const activeLabel = screen.getByText('Active', { selector: 'span' });
     expect(activeLabel.nextElementSibling?.textContent).toBe('1');
     const revokedLabel = screen.getByText('Revoked/Expired');
     await waitFor(() => expect(revokedLabel.nextElementSibling?.textContent).toBe('1'));

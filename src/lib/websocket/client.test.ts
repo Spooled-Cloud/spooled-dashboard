@@ -127,7 +127,17 @@ function normalizedJobCreated(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Window listeners of the clients a test made, so that the next test does not wake them. */
+const windowListeners: Array<() => void> = [];
+const addToWindow = window.addEventListener.bind(window);
+window.addEventListener = (type: string, listener: EventListenerOrEventListenerObject) => {
+  addToWindow(type, listener);
+  windowListeners.push(() => window.removeEventListener(type, listener));
+};
+
 describe('WebSocket Client', () => {
+  afterEach(() => windowListeners.splice(0).forEach((remove) => remove()));
+
   let consoleSpy: {
     log: Mock;
     error: Mock;
@@ -376,7 +386,8 @@ describe('WebSocket Client', () => {
 
       expect(globalCallback).not.toHaveBeenCalled();
       expect(channelCallback).not.toHaveBeenCalled();
-      expect(client.getLastEventAt()).toBe('2024-01-01T12:00:01Z');
+      // Nor does a keepalive count as the last event.
+      expect(client.getLastEventAt()).toBeNull();
     });
 
     it('should handle invalid JSON gracefully', async () => {
@@ -647,18 +658,56 @@ describe('WebSocket Client', () => {
       expect(client.getConnectionState()).toBe('degraded');
     });
 
-    it('should reset reconnect attempts after successful connection', async () => {
+    it('starts the backoff again after a connection that lasted', async () => {
       await connectClient();
       MockWebSocket.getLatestInstance()?.simulateOpen();
-
+      vi.advanceTimersByTime(10_000);
       MockWebSocket.getLatestInstance()?.simulateClose(1006, 'Lost');
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(1250);
+      expect(MockWebSocket.instances.length).toBe(2);
+
       MockWebSocket.getLatestInstance()?.simulateOpen();
-
+      vi.advanceTimersByTime(10_000);
       MockWebSocket.getLatestInstance()?.simulateClose(1006, 'Lost');
-      vi.advanceTimersByTime(1000);
-
+      vi.advanceTimersByTime(1250);
       expect(MockWebSocket.instances.length).toBe(3);
+    });
+
+    it('backs off from a server that accepts the socket and closes it at once', async () => {
+      const client = await connectClient();
+      for (let i = 0; i < 10; i++) {
+        MockWebSocket.getLatestInstance()?.simulateOpen();
+        MockWebSocket.getLatestInstance()?.simulateClose(1011, 'Internal error');
+        vi.advanceTimersByTime(1250);
+      }
+      // One attempt per second made 11 sockets; the waits grow by half each time.
+      expect(MockWebSocket.instances.length).toBeLessThan(7);
+      expect(client.getConnectionState()).toBe('reconnecting');
+    });
+
+    it('is live again after a network drop that the connection survived', async () => {
+      const client = await connectClient();
+      const socket = MockWebSocket.getLatestInstance()!;
+      socket.simulateOpen();
+      window.dispatchEvent(new Event('offline'));
+      expect(client.getConnectionState()).toBe('offline');
+
+      window.dispatchEvent(new Event('online'));
+      expect(client.getConnectionState()).toBe('live');
+      expect(MockWebSocket.instances.length).toBe(1);
+      // The server is asked for a sign of life; without one the socket is replaced.
+      expect(JSON.parse(socket.sentMessages.at(-1)!)).toEqual({ cmd: 'Ping' });
+      vi.advanceTimersByTime(10_000);
+      expect(client.getConnectionState()).toBe('reconnecting');
+    });
+
+    it('a frame proves the connection even when the browser still says offline', async () => {
+      const client = await connectClient();
+      MockWebSocket.getLatestInstance()?.simulateOpen();
+      window.dispatchEvent(new Event('offline'));
+      MockWebSocket.getLatestInstance()?.simulateMessage({ type: 'Ping', data: {} });
+      expect(client.getConnectionState()).toBe('live');
+      expect(client.getLastEventAt()).toBeNull();
     });
 
     it('should set auth_failed on auth close codes', async () => {

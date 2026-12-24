@@ -110,7 +110,7 @@ function transformWorker(backend: BackendWorker): Worker {
     status: mapWorkerStatus(backend.status, backend.current_jobs ?? 0),
     last_heartbeat: backend.last_heartbeat,
     started_at: backend.registered_at,
-    metadata: backend.metadata as Record<string, string>,
+    metadata: backend.metadata,
     jobs_processed: counterFrom(backend.jobs_processed),
     jobs_failed: counterFrom(backend.jobs_failed),
   };
@@ -129,6 +129,9 @@ export function workerSuccessRate(
   const total = processed + failed;
   return total > 0 ? (processed / total) * 100 : undefined;
 }
+
+/** `GET /workers` returns at most this many workers, latest heartbeat first; it has no paging. */
+export const WORKERS_LIST_LIMIT = 100;
 
 export const workersAPI = {
   /**

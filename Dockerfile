@@ -3,7 +3,7 @@
 ARG BUILDPLATFORM
 ARG TARGETPLATFORM
 
-FROM --platform=$BUILDPLATFORM node:22-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine AS builder
 
 WORKDIR /app
 
@@ -30,7 +30,7 @@ RUN npm run build
 RUN npm prune --omit=dev --no-audit --no-fund
 
 # Production stage
-FROM --platform=$TARGETPLATFORM node:22-alpine AS production
+FROM --platform=$TARGETPLATFORM node:26-alpine AS production
 
 ARG SOURCE_COMMIT=unknown
 ARG APP_VERSION=0.0.0-dev
@@ -45,6 +45,7 @@ RUN addgroup -g 1001 -S nodejs && \
 COPY --from=builder --chown=astro:nodejs /app/dist ./dist
 COPY --from=builder --chown=astro:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=astro:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=astro:nodejs /app/scripts/serve.mjs ./scripts/serve.mjs
 
 # Switch to non-root user
 USER astro
@@ -65,7 +66,7 @@ ENV PUBLIC_API_URL=https://api.spooled.cloud
 # PUBLIC_WS_URL is deliberately not set here: /api/config derives it from PUBLIC_API_URL
 # (https -> wss), so overriding only PUBLIC_API_URL never leaves the hosted WS host behind.
 ENV PUBLIC_SENTRY_ENVIRONMENT=production
-# Optional: PUBLIC_SENTRY_DSN, PUBLIC_ENABLE_WORKFLOWS, PUBLIC_ENABLE_SCHEDULES, PUBLIC_ENABLE_ANALYTICS,
+# Optional: PUBLIC_TURNSTILE_SITE_KEY, PUBLIC_SENTRY_DSN, PUBLIC_ENABLE_WORKFLOWS, PUBLIC_ENABLE_SCHEDULES, PUBLIC_ENABLE_ANALYTICS,
 # TRUST_FORWARDED_HOST (true: HTTP to HTTPS redirect prefers X-Forwarded-Host; default false)
 
 # OCI labels for deployment provenance
@@ -77,5 +78,5 @@ LABEL org.opencontainers.image.version=$APP_VERSION
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD node -e "require('http').get('http://127.0.0.1:4321/api/config', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
 
-# Start the application
-CMD ["node", "./dist/server/entry.mjs"]
+# Start the application. The script ends the server on SIGTERM; as process 1 Node would ignore it.
+CMD ["node", "./scripts/serve.mjs"]

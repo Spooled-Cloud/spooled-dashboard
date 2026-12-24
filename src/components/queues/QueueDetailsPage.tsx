@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Figure, Figures } from '@/components/ui/figures';
 import { PageHeader } from '@/components/ui/page-header';
 import { QueueStatusBadge } from '@/components/ui/status-badge';
 import { DangerConfirmDialog } from '@/components/ui/danger-confirm-dialog';
@@ -11,27 +12,26 @@ import { SSEIndicator } from '@/components/ui/sse-indicator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Progress } from '@/components/ui/progress';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { isNotFoundAnswer } from '@/lib/query-errors';
+import { jobsAPI } from '@/lib/api/jobs';
 import { queuesAPI, type UpdateQueueRequest } from '@/lib/api/queues';
 import { timeoutMsToSeconds } from '@/lib/api/timeout';
-import { workersAPI, workerAddsCapacity } from '@/lib/api/workers';
+import { workersAPI, workerAddsCapacity, WORKERS_LIST_LIMIT } from '@/lib/api/workers';
 import { useQueueSSE } from '@/lib/hooks/use-sse';
 import { queryKeys } from '@/lib/query-client';
-import { formatRelativeTime } from '@/lib/utils/format';
-import { motion } from 'framer-motion';
+import { formatRelativeTime, formatTimeout } from '@/lib/utils/format';
 import {
   RefreshCw,
   Pause,
   Play,
   Trash2,
   Save,
-  TrendingUp,
   Clock,
   Activity,
   Loader2,
-  Users,
-  Gauge,
   AlertTriangle,
-  Zap,
 } from 'lucide-react';
 import type { Queue, Worker, QueueStats } from '@/lib/types';
 import { toast } from 'sonner';
@@ -43,14 +43,16 @@ interface QueueDetailsContentProps {
 
 interface HealthStripProps {
   stats: QueueStats | undefined;
+  /** Delayed jobs and retries waiting for their backoff; undefined while unknown. */
+  scheduled: number | undefined;
   isLoading: boolean;
 }
 
-function HealthStrip({ stats, isLoading }: HealthStripProps) {
+function HealthStrip({ stats, scheduled, isLoading }: HealthStripProps) {
   if (isLoading) {
     return (
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4 lg:grid-cols-6">
-        {[1, 2, 3, 4, 5, 6].map((i) => (
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+        {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
           <Skeleton key={i} className="h-20 w-full" />
         ))}
       </div>
@@ -59,99 +61,57 @@ function HealthStrip({ stats, isLoading }: HealthStripProps) {
 
   if (!stats) return null;
 
-  const metrics = [
-    {
-      label: 'Pending',
-      value: stats.pending,
-      color: 'text-amber-600',
-      bgColor: 'bg-amber-500/10',
-      icon: Clock,
-    },
-    {
-      label: 'Processing',
-      value: stats.processing,
-      color: 'text-blue-600',
-      bgColor: 'bg-blue-500/10',
-      icon: Loader2,
-      animate: stats.processing > 0,
-    },
-    {
-      label: 'Completed (24h)',
-      value: stats.completed,
-      color: 'text-emerald-600',
-      bgColor: 'bg-emerald-500/10',
-      icon: TrendingUp,
-    },
-    {
-      label: 'Failed (24h)',
-      value: stats.failed,
-      color: stats.failed > 0 ? 'text-red-600' : 'text-muted-foreground',
-      bgColor: stats.failed > 0 ? 'bg-red-500/10' : 'bg-muted/50',
-      icon: AlertTriangle,
-    },
-    {
-      // Undefined when the backend does not report it (< 0.1.121): a dash, never a 0.
-      label: 'Dead Letter',
-      value: stats.deadletter ?? '—',
-      color: (stats.deadletter ?? 0) > 0 ? 'text-red-600' : 'text-muted-foreground',
-      bgColor: (stats.deadletter ?? 0) > 0 ? 'bg-red-500/10' : 'bg-muted/50',
-      icon: AlertTriangle,
-    },
-    {
-      label: 'Active Workers',
-      value: stats.active_workers,
-      color: 'text-violet-600',
-      bgColor: 'bg-violet-500/10',
-      icon: Users,
-    },
-    {
-      // 1000 / avg processing time: the rate of ONE worker slot, not queue throughput
-      label: 'Per-slot rate',
-      value:
-        stats.completed > 0 && stats.jobs_per_second > 0
-          ? `${stats.jobs_per_second.toFixed(1)}/s`
-          : '—',
-      color: 'text-primary',
-      bgColor: 'bg-primary/10',
-      icon: Zap,
-    },
-  ];
+  const deadletter = stats.deadletter ?? 0;
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
-      {metrics.map((metric, idx) => (
-        <motion.div
-          key={metric.label}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: idx * 0.05 }}
-        >
-          <Card className={metric.bgColor}>
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between">
-                <metric.icon
-                  className={`h-4 w-4 ${metric.color} ${metric.animate ? 'animate-spin' : ''}`}
-                />
-              </div>
-              <p className={`mt-2 text-2xl font-bold ${metric.color}`}>
-                {typeof metric.value === 'number' ? metric.value.toLocaleString() : metric.value}
-              </p>
-              <p className="text-xs text-muted-foreground">{metric.label}</p>
-            </CardContent>
-          </Card>
-        </motion.div>
-      ))}
-    </div>
+    <Figures className="grid-cols-2 md:grid-cols-4 xl:grid-cols-8">
+      <Figure
+        label="Pending"
+        value={stats.pending.toLocaleString()}
+        tone={stats.pending > 0 ? 'warning' : 'default'}
+      />
+      <Figure label="Scheduled" value={scheduled?.toLocaleString() ?? '—'} />
+      <Figure label="Processing" value={stats.processing.toLocaleString()} />
+      <Figure label="Completed (24h)" value={stats.completed.toLocaleString()} />
+      <Figure
+        label="Failed (24h)"
+        value={stats.failed.toLocaleString()}
+        tone={stats.failed > 0 ? 'failed' : 'default'}
+      />
+      {/* Undefined when the backend does not report it (< 0.1.121): a dash, never a 0. */}
+      <Figure
+        label="Dead Letter"
+        value={stats.deadletter?.toLocaleString() ?? '—'}
+        tone={deadletter > 0 ? 'failed' : 'default'}
+      />
+      <Figure label="Active Workers" value={stats.active_workers.toLocaleString()} />
+      {/* 1000 / avg processing time: the rate of ONE worker slot, not queue throughput. */}
+      <Figure
+        label="Per-slot rate"
+        value={
+          stats.completed > 0 && stats.jobs_per_second > 0
+            ? `${stats.jobs_per_second.toFixed(1)}/s`
+            : '—'
+        }
+      />
+    </Figures>
   );
 }
 
 interface CapacityViewProps {
   queueName: string;
   stats: QueueStats | undefined;
+  paused: boolean;
 }
 
-function CapacityView({ queueName, stats }: CapacityViewProps) {
-  const { data: workers, isLoading } = useQuery({
+function CapacityView({ queueName, stats, paused }: CapacityViewProps) {
+  const {
+    data: workers,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: queryKeys.workers.list(),
     queryFn: () => workersAPI.list(),
     refetchInterval: 10000,
@@ -159,6 +119,21 @@ function CapacityView({ queueName, stats }: CapacityViewProps) {
 
   if (isLoading) {
     return <Skeleton className="h-32" />;
+  }
+
+  // Without the list there is no capacity to compute; 0 slots and "No Workers" would be made up.
+  if (!workers) {
+    return (
+      <Card>
+        <InlineError
+          compact
+          title="Could not load the workers"
+          error={error}
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+        />
+      </Card>
+    );
   }
 
   // Filter workers that handle this queue
@@ -182,21 +157,33 @@ function CapacityView({ queueName, stats }: CapacityViewProps) {
   const utilizationPercent =
     totalCapacity > 0 ? Math.min(100, (currentlyProcessing / totalCapacity) * 100) : 0;
 
+  // The list ends at its limit: with more workers, some of this queue's may be missing.
+  const listCutOff = workers.length >= WORKERS_LIST_LIMIT;
+  // Slots of workers that are not in `queueWorkers` are missing here, so it is a lower bound.
+  const capacityIsPartial = hasUnlistedWorkers || listCutOff;
+
+  const avgProcessingMs = stats?.avg_processing_time_ms ?? 0;
   const backlogMinutes =
-    stats?.avg_processing_time_ms && stats.avg_processing_time_ms > 0 && totalCapacity > 0
-      ? (pending * (stats.avg_processing_time_ms / 1000 / 60)) / totalCapacity
-      : 0;
+    avgProcessingMs > 0 && totalCapacity > 0
+      ? (pending * (avgProcessingMs / 1000 / 60)) / totalCapacity
+      : null;
+  const noEstimateReason = paused
+    ? 'The queue is paused'
+    : totalCapacity === 0
+      ? capacityIsPartial
+        ? 'The capacity of its workers is not known'
+        : 'No worker takes jobs from this queue'
+      : backlogMinutes === null
+        ? 'No job was completed in the last 24 hours'
+        : null;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Gauge className="h-4 w-4" />
-          Capacity
-        </CardTitle>
+        <CardTitle>Capacity</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-2">
+      <CardContent className="stack-y-4">
+        <div className="stack-y-2">
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Worker Utilization</span>
             <span className="font-medium">{utilizationPercent.toFixed(0)}%</span>
@@ -208,7 +195,7 @@ function CapacityView({ queueName, stats }: CapacityViewProps) {
         </div>
 
         <div className="grid grid-cols-2 gap-4 pt-2">
-          <div className="bg-muted/50 rounded-lg p-3">
+          <div>
             <p className="text-xs font-medium text-muted-foreground">Workers</p>
             <p className="text-lg font-semibold">
               {activeWorkers}{' '}
@@ -217,35 +204,50 @@ function CapacityView({ queueName, stats }: CapacityViewProps) {
               </span>
             </p>
           </div>
-          <div className="bg-muted/50 rounded-lg p-3">
+          <div>
             <p className="text-xs font-medium text-muted-foreground">Total Capacity</p>
-            <p className="text-lg font-semibold">{totalCapacity}</p>
+            <p className="text-lg font-semibold">
+              {totalCapacity}
+              {listCutOff && '+'}
+            </p>
           </div>
         </div>
 
         {pending > 0 && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
-            <div className="flex items-center gap-2 text-amber-600">
+          <div className="rounded-lg border border-status-warning/40 bg-amber-50 p-3">
+            <div className="flex items-center gap-2 text-status-warning-foreground">
               <Clock className="h-4 w-4" />
               <span className="text-sm font-medium">Backlog Estimate</span>
             </div>
-            <p className="mt-1 text-lg font-semibold text-amber-600">
-              ~{backlogMinutes.toFixed(1)} min
+            <p className="mt-1 text-lg font-semibold text-status-warning-foreground">
+              {backlogMinutes === null || noEstimateReason !== null
+                ? '—'
+                : `${capacityIsPartial ? 'up to ' : ''}~${backlogMinutes.toFixed(1)} min`}
             </p>
-            <p className="text-xs text-muted-foreground">{pending.toLocaleString()} pending jobs</p>
+            <p className="text-xs text-muted-foreground">
+              {pending.toLocaleString()} pending jobs
+              {noEstimateReason && `. No estimate: ${noEstimateReason.toLowerCase()}.`}
+            </p>
           </div>
         )}
 
-        {hasUnlistedWorkers && (
+        {listCutOff ? (
           <p className="text-xs text-muted-foreground">
-            Capacity only counts workers registered with this as their primary queue.
+            Capacity only counts the {WORKERS_LIST_LIMIT} workers of the organization with the
+            latest heartbeat.
           </p>
+        ) : (
+          hasUnlistedWorkers && (
+            <p className="text-xs text-muted-foreground">
+              Capacity only counts workers registered with this as their primary queue.
+            </p>
+          )
         )}
 
         {liveWorkers.length === 0 && reportedWorkers === 0 && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-center">
-            <AlertTriangle className="mx-auto h-5 w-5 text-amber-600" />
-            <p className="mt-1 text-sm font-medium text-amber-600">No Workers</p>
+          <div className="rounded-lg border border-status-warning/40 bg-amber-50 p-3 text-center">
+            <AlertTriangle className="mx-auto h-5 w-5 text-status-warning-foreground" />
+            <p className="mt-1 text-sm font-medium text-status-warning-foreground">No Workers</p>
             <p className="text-xs text-muted-foreground">
               No workers are configured to process this queue
             </p>
@@ -265,36 +267,62 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
 
   const {
     data: queue,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
     isFetching,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.queues.detail(queueName),
     queryFn: () => queuesAPI.get(queueName),
   });
 
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: queue,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
+  });
+
   // SSE for real-time queue stats updates
+  const lastCounts = useRef('');
   const {
     isConnected: sseConnected,
     isConnecting: sseConnecting,
     error: sseError,
     reconnect: sseReconnect,
   } = useQueueSSE(queueName, {
-    enabled: true,
+    enabled: queue !== undefined,
     onEvent: (event) => {
-      // Refetch stats when we receive an update
-      if (event.type === 'queue_stats_updated') {
-        queryClient.invalidateQueries({ queryKey: queryKeys.queues.stats(queueName) });
-      }
+      if (event.type !== 'queue_stats_updated') return;
+      // A frame comes every five seconds, also when nothing has changed.
+      const { pending, processing, completed, failed } = event.data as Record<string, number>;
+      const counts = [pending, processing, completed, failed].join();
+      if (counts === lastCounts.current) return;
+      lastCounts.current = counts;
+      queryClient.invalidateQueries({ queryKey: queryKeys.queues.stats(queueName) });
     },
   });
 
-  const { data: stats, isLoading: statsLoading } = useQuery({
+  const {
+    data: stats,
+    isLoading: statsLoading,
+    error: statsError,
+    refetch: refetchStats,
+    isFetching: statsFetching,
+  } = useQuery({
     queryKey: queryKeys.queues.stats(queueName),
     queryFn: () => queuesAPI.getStats(queueName),
     // With SSE connected, poll less frequently as backup
-    refetchInterval: sseConnected ? 30000 : 5000,
+    refetchInterval: (query) =>
+      isNotFoundAnswer(query.state.error) ? false : sseConnected ? 30000 : 5000,
+  });
+
+  // The queue's own statistics leave out jobs that wait for their time or for a retry.
+  const { data: scheduled } = useQuery({
+    queryKey: queryKeys.jobTotals.count({ queue: queueName, status: 'scheduled' }),
+    queryFn: () => jobsAPI.getListTotal({ queue: queueName, status: 'scheduled' }),
+    refetchInterval: 30000,
   });
 
   const updateMutation = useMutation({
@@ -355,13 +383,20 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
   });
 
   const handleSave = () => {
+    // An emptied number field: saving without it kept the old value and still said "updated".
+    if (Number.isNaN(editedQueue.max_retries) || Number.isNaN(editedQueue.job_timeout_ms)) {
+      toast.error('Queue not updated', {
+        description: `Enter a number for ${Number.isNaN(editedQueue.max_retries) ? 'Max Retries' : 'Job Timeout'}.`,
+      });
+      return;
+    }
+
     const updates: UpdateQueueRequest = {};
     if (editedQueue.description !== undefined) updates.description = editedQueue.description;
     // Concurrency / retry delay / backoff are not enforced by the backend, so they are
     // neither shown nor written from here.
-    if (editedQueue.max_retries !== undefined && !Number.isNaN(editedQueue.max_retries))
-      updates.max_retries = editedQueue.max_retries;
-    if (editedQueue.job_timeout_ms !== undefined && !Number.isNaN(editedQueue.job_timeout_ms)) {
+    if (editedQueue.max_retries !== undefined) updates.max_retries = editedQueue.max_retries;
+    if (editedQueue.job_timeout_ms !== undefined) {
       // 1500 ms used to be stored as 1 second and the field reloaded as 1000.
       try {
         timeoutMsToSeconds(editedQueue.job_timeout_ms);
@@ -387,7 +422,7 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
+      <div className="stack-y-6">
         <Skeleton className="h-20 w-full" />
         <div className="grid grid-cols-6 gap-3">
           {[1, 2, 3, 4, 5, 6].map((i) => (
@@ -402,18 +437,18 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
     );
   }
 
-  if (error || !queue) {
+  if (loadError || !queue) {
     return (
       <InlineError
         title="Failed to load queue"
-        error={error || 'Queue not found'}
+        error={loadError || 'Queue not found'}
         onRetry={() => refetch()}
       />
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <PageHeader
         title={queue.name}
         description={queue.description}
@@ -428,7 +463,7 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
               onReconnect={sseReconnect}
             />
             <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
             {!isEditing && (
@@ -439,11 +474,11 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
                 disabled={pauseMutation.isPending || resumeMutation.isPending}
               >
                 {pauseMutation.isPending || resumeMutation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : queue.paused ? (
-                  <Play className="mr-2 h-4 w-4" />
+                  <Play className="h-4 w-4" />
                 ) : (
-                  <Pause className="mr-2 h-4 w-4" />
+                  <Pause className="h-4 w-4" />
                 )}
                 {queue.paused ? 'Resume' : 'Pause'}
               </Button>
@@ -454,11 +489,25 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
         <QueueStatusBadge paused={queue.paused} size="sm" />
       </PageHeader>
 
+      <RefreshFailed error={refreshError ?? (stats ? statsError : null)} />
+
       {/* Health Strip */}
-      <HealthStrip stats={stats} isLoading={statsLoading} />
+      {!stats && statsError ? (
+        <Card>
+          <InlineError
+            compact
+            title="Could not load the queue statistics"
+            error={statsError}
+            onRetry={() => refetchStats()}
+            isRetrying={statsFetching}
+          />
+        </Card>
+      ) : (
+        <HealthStrip stats={stats} scheduled={scheduled} isLoading={statsLoading} />
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+        <div className="stack-y-6 lg:col-span-2">
           {/* Configuration */}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
@@ -491,16 +540,16 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
                   </Button>
                   <Button size="sm" onClick={handleSave} disabled={updateMutation.isPending}>
                     {updateMutation.isPending ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <Save className="mr-2 h-4 w-4" />
+                      <Save className="h-4 w-4" />
                     )}
                     Save
                   </Button>
                 </div>
               )}
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               <div className="grid grid-cols-2 gap-4">
                 {[
                   {
@@ -512,13 +561,13 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
                   },
                   {
                     key: 'job_timeout_ms',
-                    label: 'Job Timeout (ms)',
+                    label: isEditing ? 'Job Timeout (ms)' : 'Job Timeout',
                     type: 'number',
                     min: 1000,
                     step: 1000,
                   },
                 ].map((field) => (
-                  <div key={field.key} className="bg-muted/50 rounded-lg p-3">
+                  <div key={field.key}>
                     <label className="text-xs font-medium text-muted-foreground">
                       {field.label}
                     </label>
@@ -538,9 +587,10 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
                       />
                     ) : (
                       <p className="mt-1 text-lg font-semibold">
-                        {(queue as unknown as Record<string, number | string | boolean>)[
-                          field.key
-                        ]?.toLocaleString()}
+                        {field.key === 'job_timeout_ms'
+                          ? queue.job_timeout_ms !== undefined &&
+                            formatTimeout(queue.job_timeout_ms)
+                          : queue.max_retries?.toLocaleString()}
                       </p>
                     )}
                   </div>
@@ -562,8 +612,14 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
               )}
 
               <div className="flex items-center justify-between border-t pt-4 text-xs text-muted-foreground">
-                <span>Created {formatRelativeTime(queue.created_at)}</span>
-                <span>Updated {formatRelativeTime(queue.updated_at)}</span>
+                {queue.created_at ? (
+                  <>
+                    <span>Created {formatRelativeTime(queue.created_at)}</span>
+                    <span>Updated {formatRelativeTime(queue.updated_at)}</span>
+                  </>
+                ) : (
+                  <span>No settings saved for this queue yet; the server defaults apply</span>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -576,13 +632,13 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
             <CardContent className="flex flex-wrap gap-2">
               <Button variant="outline" asChild>
                 <a href={`/jobs?queue=${queueName}`}>
-                  <Activity className="mr-2 h-4 w-4" />
+                  <Activity className="h-4 w-4" />
                   View Jobs
                 </a>
               </Button>
               <Button variant="outline" asChild>
                 <a href="/jobs/dlq">
-                  <AlertTriangle className="mr-2 h-4 w-4" />
+                  <AlertTriangle className="h-4 w-4" />
                   Dead Letter Queue
                 </a>
               </Button>
@@ -590,26 +646,29 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="stack-y-6">
           {/* Capacity View */}
-          <CapacityView queueName={queueName} stats={stats} />
+          <CapacityView queueName={queueName} stats={stats} paused={queue.paused} />
 
           {/* Danger Zone */}
-          <Card className="border-destructive/50">
+          <Card>
             <CardHeader>
-              <CardTitle className="text-destructive">Danger Zone</CardTitle>
+              <CardTitle className="text-status-failed-text">Danger Zone</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               <p className="text-sm text-muted-foreground">
                 Deleting a queue is permanent and cannot be undone.
               </p>
               <Button
-                variant="destructive"
+                variant="danger"
                 className="w-full"
-                onClick={() => setShowDeleteDialog(true)}
+                onClick={() => {
+                  setDeleteJobs(false);
+                  setShowDeleteDialog(true);
+                }}
                 disabled={deleteMutation.isPending}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
+                <Trash2 className="h-4 w-4" />
                 Delete Queue
               </Button>
             </CardContent>

@@ -1,10 +1,12 @@
+import { useEffect } from 'react';
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { Button } from '@/components/ui/button';
+import { Note } from '@/components/ui/panel';
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/stores/auth';
 import { getPlanDisplayName } from '@/lib/api/billing';
 import { formatDateTime, formatRelativeTime } from '@/lib/utils/format';
-import { Key, Clock, LogOut, Shield, Building2, Info } from 'lucide-react';
+import { Key, Clock, LogOut, Shield, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 function SessionDetail({
@@ -18,7 +20,7 @@ function SessionDetail({
 }) {
   return (
     <div>
-      <p className="flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+      <p className="flex items-center gap-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
         {icon}
         {label}
       </p>
@@ -28,7 +30,13 @@ function SessionDetail({
 }
 
 function ProfileSettingsContent() {
-  const { user, currentOrganization, expiresAt, logout } = useAuthStore();
+  const { user, currentOrganization, expiresAt, logout, fetchCurrentUser } = useAuthStore();
+
+  // The stored copy can be minutes old, and this page is where people look up their plan and
+  // the queues of their key.
+  useEffect(() => {
+    void fetchCurrentUser();
+  }, [fetchCurrentUser]);
 
   const handleLogout = () => {
     toast.promise(logout(), {
@@ -53,31 +61,25 @@ function ProfileSettingsContent() {
   const accessTokenExpiry = expiresAt != null ? new Date(expiresAt) : null;
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Session</h1>
-        <p className="text-muted-foreground">
+        <h1 className="text-2xl font-semibold tracking-tight">Session</h1>
+        <p className="text-sm text-muted-foreground">
           Read-only context for your API key sign-in — profile fields are not editable
         </p>
       </div>
 
-      <div className="bg-muted/30 flex gap-3 rounded-sm border border-border px-4 py-3 text-sm text-muted-foreground">
-        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <p>
-          The dashboard authenticates with an organization API key. There is no separate user
-          profile to edit; update organization details under{' '}
-          <a
-            href="/settings/organization"
-            className="font-medium text-foreground underline-offset-4 hover:underline"
-          >
-            Organization settings
-          </a>
-          .
-        </p>
-      </div>
+      <Note>
+        The dashboard authenticates with an organization API key. There is no separate user profile
+        to edit; update organization details under{' '}
+        <a href="/settings/organization" className="font-medium underline underline-offset-4">
+          Organization settings
+        </a>
+        .
+      </Note>
 
-      <div className="overflow-hidden rounded-sm border border-border">
-        <div className="border-b border-border px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="overflow-hidden rounded-lg border bg-card shadow-xs">
+        <div className="border-b border-border px-4 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Current session
         </div>
         <div className="divide-y divide-border px-4 py-4">
@@ -143,8 +145,8 @@ function ProfileSettingsContent() {
         </div>
       </div>
 
-      <div className="border-destructive/40 overflow-hidden rounded-sm border">
-        <div className="border-destructive/30 border-b px-4 py-2 text-xs font-semibold uppercase tracking-wide text-destructive">
+      <div className="overflow-hidden rounded-lg border bg-card shadow-xs">
+        <div className="border-b px-4 py-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Sign out
         </div>
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4">
@@ -154,8 +156,8 @@ function ProfileSettingsContent() {
               Clears local tokens and returns to the login page
             </p>
           </div>
-          <Button variant="destructive" size="sm" onClick={handleLogout}>
-            <LogOut className="mr-2 h-4 w-4" />
+          <Button variant="outline" size="sm" onClick={handleLogout}>
+            <LogOut className="h-4 w-4" />
             Sign out
           </Button>
         </div>

@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
-import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Note } from '@/components/ui/panel';
 import { PageHeader } from '@/components/ui/page-header';
 import { JobStatusBadge } from '@/components/ui/status-badge';
 import { DangerConfirmDialog } from '@/components/ui/danger-confirm-dialog';
@@ -17,14 +17,18 @@ import {
   DataTableRow,
   DataTableCell,
   DataTableLoading,
+  DataTablePagination,
   CopyButton,
 } from '@/components/ui/data-table';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { jobsAPI, retryJobsEach, DLQ_PURGE_MAX_LIMIT } from '@/lib/api/jobs';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { jobsAPI, retryJobsEach, DLQ_PAGE_SIZE, DLQ_PURGE_MAX_LIMIT } from '@/lib/api/jobs';
+import { describeDlqRetry } from '@/lib/dashboard/dlq-retry';
 import { useAuthStore } from '@/stores/auth';
 import { isQueueScopedKey } from '@/lib/utils/key-scope';
 import { formatRelativeTime, formatJobId } from '@/lib/utils/format';
-import { RefreshCw, Trash2, AlertTriangle, RotateCcw, CheckCircle } from 'lucide-react';
+import { RefreshCw, Trash2, RotateCcw, CheckCircle } from 'lucide-react';
 import type { Job } from '@/lib/types';
 import { useDebouncedValue } from './useDebouncedValue';
 
@@ -34,7 +38,8 @@ const SCOPED_PURGE_NEEDS_QUEUE = 'Filter by one of your queues to purge';
 
 function DeadLetterQueueContent() {
   const queryClient = useQueryClient();
-  const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
+  const [checkedJobs, setCheckedJobs] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
   const [queueInput, setQueueInput] = useState('');
   const queueFilter = useDebouncedValue(queueInput.trim());
   // What the user confirmed when the purge dialog opened: the queue filter, the number of
@@ -56,25 +61,57 @@ function DeadLetterQueueContent() {
   // `job_ids` and an all-queue purge could reach other queues.
   const queueScoped = isQueueScopedKey(useAuthStore((s) => s.user?.queues));
 
+  // A new filter starts at its first page.
+  useEffect(() => {
+    setPage(1);
+  }, [queueFilter]);
+
   const {
-    data: jobs,
-    isLoading,
+    data: listed,
+    isLoading: isPendingLoad,
     error,
     isFetching,
+    errorUpdateCount,
   } = useQuery({
-    queryKey: ['dlq', queueFilter],
-    queryFn: () => jobsAPI.listDeadLetter({ queue_name: queueFilter || undefined, limit: 100 }),
+    queryKey: ['dlq', 'list', queueFilter, page],
+    queryFn: () => jobsAPI.listDeadLetter({ queue_name: queueFilter || undefined, page }),
     refetchInterval: 30000,
   });
+  const jobs = listed?.jobs;
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: listed,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
+  });
 
-  // The list is capped at 100 rows; the real number of dead-lettered jobs comes from stats.
+  // Rows leave the list while it is open (retried or purged elsewhere). Only what is on screen
+  // counts as selected, so the number on the button is the number of jobs in the request.
+  const selectedJobs = new Set(
+    (jobs ?? []).filter((job) => checkedJobs.has(job.id)).map((job) => job.id)
+  );
+
+  // The list has one page of rows; the real number of dead-lettered jobs comes from stats.
   const { data: dlqStats, isFetching: isFetchingCount } = useQuery({
     queryKey: ['dlq', 'count', queueFilter],
     queryFn: () => jobsAPI.getStatistics(queueFilter || undefined),
     refetchInterval: 30000,
   });
   // Stats can lag behind the list (or fail); never report fewer jobs than are on screen.
-  const totalDeadLettered = Math.max(dlqStats?.deadletter ?? 0, jobs?.length ?? 0);
+  const seen = (page - 1) * DLQ_PAGE_SIZE + (jobs?.length ?? 0);
+  const totalDeadLettered = Math.max(dlqStats?.deadletter ?? 0, seen);
+  const totalPages = Math.max(page, Math.ceil(totalDeadLettered / DLQ_PAGE_SIZE));
+
+  // A later page can become empty: go back to one that has rows.
+  const pastTheEnd = page > 1 && jobs?.length === 0;
+  useEffect(() => {
+    if (pastTheEnd) setPage((current) => Math.max(1, current - 1));
+  }, [pastTheEnd, page]);
+
+  const changePage = (next: number) => {
+    setCheckedJobs(new Set());
+    setPage(next);
+  };
 
   // One refresh for the whole dlq family: the list and the count behind the purge dialog.
   const refreshAll = () => queryClient.invalidateQueries({ queryKey: ['dlq'] });
@@ -82,29 +119,31 @@ function DeadLetterQueueContent() {
 
   const retryMutation = useMutation({
     mutationFn: async (jobIds: string[]) => {
-      if (!queueScoped) {
+      // One job, or a scoped key: POST /jobs/{id}/retry, which checks that job's queue and says
+      // why it refuses a job. The bulk route only leaves the job out.
+      if (!queueScoped && jobIds.length > 1) {
         const data = await jobsAPI.retryDeadLetter({ job_ids: jobIds });
-        return { retried: data.retried_count, failed: [] as Array<{ message: string }> };
+        return { retried: data.retried_jobs, message: describeDlqRetry(jobIds.length, data) };
       }
-      // Scoped key: one POST /jobs/{id}/retry per job, which checks that job's queue.
-      const outcome = await retryJobsEach(jobIds);
-      if (outcome.retried.length === 0 && outcome.failed.length > 0) {
-        throw new Error(outcome.failed[0].message);
+      const { retried, failed } = await retryJobsEach(jobIds);
+      if (retried.length === 0 && failed.length > 0) {
+        throw new Error(failed[0].message);
       }
-      return { retried: outcome.retried.length, failed: outcome.failed };
+      const message = describeDlqRetry(jobIds.length, {
+        retried_count: retried.length,
+        retried_jobs: retried,
+      });
+      return {
+        retried,
+        message: failed.length > 0 ? { ...message, description: failed[0].message } : message,
+      };
     },
-    onSuccess: (data) => {
-      if (data.failed.length > 0) {
-        toast.warning(`${data.retried} of ${data.retried + data.failed.length} job(s) retried`, {
-          description: data.failed[0].message,
-        });
-      } else {
-        toast.success('Jobs retried successfully', {
-          description: `${data.retried} job(s) moved back to queue`,
-        });
-      }
+    onSuccess: ({ retried, message }) => {
+      const show = message.complete ? toast.success : toast.warning;
+      show(message.title, { description: message.description });
       queryClient.invalidateQueries({ queryKey: ['dlq'] });
-      setSelectedJobs(new Set());
+      // The jobs that stayed behind stay selected.
+      setCheckedJobs((checked) => new Set([...checked].filter((id) => !retried.includes(id))));
       setShowRetryDialog(false);
       setSingleRetryJobId(null);
     },
@@ -131,7 +170,7 @@ function DeadLetterQueueContent() {
         description: `${data.purged_count} job(s) permanently deleted`,
       });
       queryClient.invalidateQueries({ queryKey: ['dlq'] });
-      setSelectedJobs(new Set());
+      setCheckedJobs(new Set());
       setShowPurgeDialog(false);
     },
     onError: (error) => {
@@ -142,10 +181,10 @@ function DeadLetterQueueContent() {
   });
 
   const handleSelectAll = () => {
-    if (jobs && selectedJobs.size === jobs.length) {
-      setSelectedJobs(new Set());
+    if (jobs && jobs.length > 0 && selectedJobs.size === jobs.length) {
+      setCheckedJobs(new Set());
     } else if (jobs) {
-      setSelectedJobs(new Set(jobs.map((j) => j.id)));
+      setCheckedJobs(new Set(jobs.map((j) => j.id)));
     }
   };
 
@@ -156,7 +195,7 @@ function DeadLetterQueueContent() {
     } else {
       newSelected.add(jobId);
     }
-    setSelectedJobs(newSelected);
+    setCheckedJobs(newSelected);
   };
 
   const handleRetrySelected = () => {
@@ -178,82 +217,64 @@ function DeadLetterQueueContent() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <PageHeader
         title="Dead-Letter Queue"
-        description="Jobs that failed after all retry attempts"
         backHref="/jobs"
         backLabel="Back to Jobs"
         actions={
           <Button variant="outline" size="sm" onClick={() => refreshAll()} disabled={isRefreshing}>
-            <RefreshCw className={`mr-2 h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
         }
       />
 
-      <Alert className="border-amber-500/50 bg-amber-500/5">
-        <AlertTriangle className="h-4 w-4 text-amber-600" />
-        <AlertDescription className="text-amber-700 dark:text-amber-400">
-          Jobs in the dead-letter queue have exceeded their maximum retry attempts. Review and
-          decide whether to retry or permanently delete them.
-        </AlertDescription>
-      </Alert>
+      <Note>
+        Jobs in the dead-letter queue have exceeded their maximum retry attempts. Review and decide
+        whether to retry or permanently delete them.
+      </Note>
+
+      <RefreshFailed error={refreshError} />
 
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>DLQ Jobs</CardTitle>
-              <CardDescription>{totalDeadLettered} jobs in dead-letter queue</CardDescription>
-            </div>
-            <div className="flex gap-2">
+        <CardHeader className="border-b px-4 py-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <h2 className="text-sm font-semibold">
+                {totalDeadLettered} jobs in dead-letter queue
+              </h2>
               <Input
                 placeholder="Filter by queue..."
+                aria-label="Filter by queue"
                 value={queueInput}
                 onChange={(e) => {
                   setQueueInput(e.target.value);
                   // Selected rows may no longer be in the filtered list.
-                  setSelectedJobs(new Set());
+                  setCheckedJobs(new Set());
                 }}
-                className="w-48"
+                className="sm:w-48"
               />
             </div>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <DataTableLoading rows={5} columns={5} />
-          ) : error ? (
-            <InlineError
-              title="Failed to load dead-letter queue"
-              error={error}
-              onRetry={() => refreshAll()}
-              isRetrying={isRefreshing}
-            />
-          ) : !jobs || jobs.length === 0 ? (
-            <EmptyState
-              title="Dead-letter queue is empty"
-              description="No failed jobs requiring attention"
-              icon={CheckCircle}
-              compact
-            />
-          ) : (
-            <>
-              {/* Bulk Actions */}
-              <div className="bg-muted/30 flex items-center justify-between border-b p-4">
+            {!isLoading && !pastTheEnd && !loadError && jobs && jobs.length > 0 && (
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <div className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     checked={selectedJobs.size === jobs.length && jobs.length > 0}
                     onChange={handleSelectAll}
+                    aria-label="Select all jobs on this page"
                     className="h-4 w-4 rounded border-gray-300"
                   />
                   <span className="text-sm text-muted-foreground">
-                    {selectedJobs.size > 0 ? `${selectedJobs.size} selected` : 'Select all'}
+                    {selectedJobs.size > 0
+                      ? `${selectedJobs.size} selected`
+                      : totalDeadLettered > jobs.length
+                        ? `Select these ${jobs.length}`
+                        : 'Select all'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {queueScoped && !queueFilter && (
                     <span className="text-xs text-muted-foreground">
                       {SCOPED_PURGE_NEEDS_QUEUE}
@@ -265,11 +286,11 @@ function DeadLetterQueueContent() {
                     onClick={handleRetrySelected}
                     disabled={selectedJobs.size === 0 || retryMutation.isPending}
                   >
-                    <RotateCcw className="mr-2 h-4 w-4" />
+                    <RotateCcw className="h-4 w-4" />
                     Retry Selected ({selectedJobs.size})
                   </Button>
                   <Button
-                    variant="destructive"
+                    variant="danger"
                     size="sm"
                     onClick={() => {
                       setPurgeTarget({
@@ -285,12 +306,41 @@ function DeadLetterQueueContent() {
                       (queueScoped && !queueFilter)
                     }
                   >
-                    <Trash2 className="mr-2 h-4 w-4" />
+                    <Trash2 className="h-4 w-4" />
                     Purge All
                   </Button>
                 </div>
               </div>
-
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="p-0">
+          {isLoading || pastTheEnd ? (
+            <DataTableLoading rows={5} columns={5} />
+          ) : loadError ? (
+            <InlineError
+              title="Failed to load dead-letter queue"
+              error={loadError}
+              onRetry={() => refreshAll()}
+              isRetrying={isRefreshing}
+            />
+          ) : !jobs || jobs.length === 0 ? (
+            <EmptyState
+              title={
+                queueFilter
+                  ? `No dead-lettered jobs in "${queueFilter}"`
+                  : 'Dead-letter queue is empty'
+              }
+              description={
+                queueFilter
+                  ? 'The filter is the exact name of a queue. Clear it to see all queues.'
+                  : 'No failed jobs requiring attention'
+              }
+              icon={CheckCircle}
+              compact
+            />
+          ) : (
+            <>
               {/* Jobs Table */}
               <DataTable>
                 <DataTableHeader>
@@ -299,7 +349,7 @@ function DeadLetterQueueContent() {
                     <DataTableHead>Job ID</DataTableHead>
                     <DataTableHead>Queue / Type</DataTableHead>
                     <DataTableHead>Status</DataTableHead>
-                    <DataTableHead>Attempts</DataTableHead>
+                    <DataTableHead>Retries</DataTableHead>
                     <DataTableHead>Error</DataTableHead>
                     <DataTableHead align="right">Actions</DataTableHead>
                   </tr>
@@ -312,6 +362,7 @@ function DeadLetterQueueContent() {
                           type="checkbox"
                           checked={selectedJobs.has(job.id)}
                           onChange={() => handleToggleSelect(job.id)}
+                          aria-label={`Select job ${job.id}`}
                           className="h-4 w-4 rounded border-gray-300"
                         />
                       </DataTableCell>
@@ -328,13 +379,15 @@ function DeadLetterQueueContent() {
                       </DataTableCell>
                       <DataTableCell>
                         <div className="flex flex-col gap-1">
-                          <Badge variant="outline" className="w-fit text-xs">
+                          <Badge variant="outline" className="w-fit text-xs whitespace-nowrap">
                             {job.queue}
                           </Badge>
-                          <span className="text-sm text-muted-foreground">{job.job_type}</span>
+                          {job.job_type && (
+                            <span className="text-sm text-muted-foreground">{job.job_type}</span>
+                          )}
                         </div>
                       </DataTableCell>
-                      <DataTableCell>
+                      <DataTableCell className="whitespace-nowrap">
                         <JobStatusBadge status={job.status} size="sm" />
                       </DataTableCell>
                       <DataTableCell>
@@ -349,10 +402,7 @@ function DeadLetterQueueContent() {
                       </DataTableCell>
                       <DataTableCell>
                         {job.error && (
-                          <p
-                            className="max-w-xs truncate text-xs text-destructive"
-                            title={job.error.message}
-                          >
+                          <p className="max-w-xs truncate text-xs" title={job.error.message}>
                             {job.error.message}
                           </p>
                         )}
@@ -363,6 +413,7 @@ function DeadLetterQueueContent() {
                             variant="ghost"
                             size="sm"
                             onClick={() => handleSingleRetry(job.id)}
+                            aria-label={`Retry job ${job.id}`}
                             disabled={retryMutation.isPending}
                             title="Retry job"
                           >
@@ -377,6 +428,18 @@ function DeadLetterQueueContent() {
                   ))}
                 </tbody>
               </DataTable>
+              {(page > 1 || listed?.hasMore || totalDeadLettered > DLQ_PAGE_SIZE) && (
+                <DataTablePagination
+                  currentPage={page}
+                  totalPages={totalPages}
+                  totalItems={totalDeadLettered}
+                  pageSize={DLQ_PAGE_SIZE}
+                  onPageChange={changePage}
+                  totalExact={dlqStats !== undefined}
+                  hasMore={listed?.hasMore}
+                  itemCount={jobs.length}
+                />
+              )}
             </>
           )}
         </CardContent>

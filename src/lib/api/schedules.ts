@@ -2,6 +2,7 @@
  * Schedules API
  */
 
+import { payloadWithJobType } from './job-type';
 import { apiClient } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import { fetchAllPages } from './paging';
@@ -13,9 +14,8 @@ export interface CreateScheduleRequest {
   cron_expression: string;
   timezone?: string;
   queue_name: string;
-  job_type: string;
+  job_type?: string;
   payload: unknown;
-  enabled?: boolean; // kept for UI compatibility; backend uses is_active and defaults to true
   metadata?: Record<string, string>;
 }
 
@@ -24,7 +24,6 @@ export interface UpdateScheduleRequest {
   description?: string;
   cron_expression?: string;
   timezone?: string;
-  queue_name?: string;
   job_type?: string; // stored inside payload_template.job_type
   payload?: unknown; // stored as payload_template
   metadata?: Record<string, string>;
@@ -78,7 +77,8 @@ interface BackendSchedule {
   updated_at: string;
 }
 
-interface BackendCreateScheduleResponse {
+/** What `POST /schedules` answers: not the whole schedule. */
+export interface CreatedSchedule {
   id: string;
   name: string;
   cron_expression: string;
@@ -151,7 +151,7 @@ function transformBackendSchedule(schedule: BackendSchedule): Schedule {
     cron_expression: schedule.cron_expression,
     timezone: schedule.timezone,
     queue: schedule.queue_name,
-    job_type: jobType || 'job',
+    job_type: jobType,
     payload: schedule.payload_template ?? {},
     enabled: schedule.is_active,
     last_run: schedule.last_run_at ?? undefined,
@@ -162,19 +162,6 @@ function transformBackendSchedule(schedule: BackendSchedule): Schedule {
     updated_at: schedule.updated_at,
     metadata: (schedule.metadata as Record<string, string>) ?? undefined,
   };
-}
-
-function buildPayloadTemplate(payload: unknown, jobType?: string): unknown {
-  const isPlainObject = payload !== null && typeof payload === 'object' && !Array.isArray(payload);
-  if (isPlainObject) {
-    const existing = (payload as { job_type?: unknown }).job_type;
-    if (!jobType || typeof existing === 'string') return payload;
-    return { ...(payload as Record<string, unknown>), job_type: jobType };
-  }
-  if (payload === undefined || payload === null) {
-    return jobType ? { job_type: jobType } : {};
-  }
-  return payload;
 }
 
 /** `MAX_SCHEDULE_LIMIT` on the backend; a larger limit is clamped. */
@@ -206,27 +193,20 @@ export const schedulesAPI = {
    * POST /api/v1/schedules
    * Create a new schedule
    */
-  create: async (data: CreateScheduleRequest): Promise<Schedule> => {
-    const payload_template = buildPayloadTemplate(data.payload ?? {}, data.job_type);
+  create: (data: CreateScheduleRequest): Promise<CreatedSchedule> => {
+    const payload_template = payloadWithJobType(data.payload ?? {}, data.job_type);
 
-    const createResponse = await apiClient.post<BackendCreateScheduleResponse>(
-      API_ENDPOINTS.SCHEDULES.CREATE,
-      {
-        name: data.name,
-        description: data.description,
-        cron_expression: data.cron_expression,
-        timezone: data.timezone,
-        queue_name: data.queue_name,
-        payload_template,
-        metadata: data.metadata,
-      }
-    );
-
-    // Fetch full schedule for consistent UI fields
-    const schedule = await apiClient.get<BackendSchedule>(
-      API_ENDPOINTS.SCHEDULES.GET(createResponse.id)
-    );
-    return transformBackendSchedule(schedule);
+    // Nothing after this request: when a second one failed, the dialog reported a failure for a
+    // schedule that existed, and trying again made another one.
+    return apiClient.post<CreatedSchedule>(API_ENDPOINTS.SCHEDULES.CREATE, {
+      name: data.name,
+      description: data.description,
+      cron_expression: data.cron_expression,
+      timezone: data.timezone,
+      queue_name: data.queue_name,
+      payload_template,
+      metadata: data.metadata,
+    });
   },
 
   /**
@@ -245,7 +225,7 @@ export const schedulesAPI = {
   update: async (id: string, data: UpdateScheduleRequest): Promise<Schedule> => {
     const payload_template =
       data.payload !== undefined || data.job_type !== undefined
-        ? buildPayloadTemplate(data.payload ?? {}, data.job_type)
+        ? payloadWithJobType(data.payload ?? {}, data.job_type)
         : undefined;
 
     const response = await apiClient.put<BackendSchedule>(API_ENDPOINTS.SCHEDULES.UPDATE(id), {
@@ -253,7 +233,6 @@ export const schedulesAPI = {
       description: data.description,
       cron_expression: data.cron_expression,
       timezone: data.timezone,
-      queue_name: data.queue_name,
       payload_template,
       metadata: data.metadata,
     });

@@ -20,7 +20,7 @@ export function WebhookFormatField({ id, value, onChange, disabled }: WebhookFor
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as WebhookFormat)}
-        className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+        className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
       >
         {WEBHOOK_FORMATS.map((format) => (
           <option key={format.value} value={format.value}>

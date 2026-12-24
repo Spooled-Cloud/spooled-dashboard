@@ -35,6 +35,13 @@ export function SSEIndicator({
           <TooltipTrigger asChild>
             <button
               onClick={error ? onReconnect : undefined}
+              aria-label={
+                error
+                  ? 'Live updates lost. Reconnect'
+                  : isConnected
+                    ? 'Live updates on'
+                    : 'Connecting to live updates'
+              }
               className={cn(
                 'inline-flex items-center justify-center rounded-full p-1',
                 isConnected && 'text-emerald-500',
@@ -65,7 +72,10 @@ export function SSEIndicator({
   return (
     <div className={cn('flex items-center gap-2', className)}>
       {isConnecting && (
-        <Badge variant="outline" className="gap-1 border-amber-500/50 text-amber-600">
+        <Badge
+          variant="outline"
+          className="gap-1 border-status-warning text-status-warning-foreground"
+        >
           <Loader2 className="h-3 w-3 animate-spin" />
           Connecting...
         </Badge>

@@ -8,7 +8,7 @@
  * "right now" is never confused with a windowed total.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -18,30 +18,39 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { useDashboard } from '@/lib/hooks/useDashboard';
 import { formatNumber, formatRelativeTime, formatDuration } from '@/lib/utils/format';
 import { cn } from '@/lib/utils/cn';
-import { getRuntimeConfig } from '@/lib/config/runtime';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { queuesAPI } from '@/lib/api/queues';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { InlineError } from '@/components/ui/inline-error';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { queuesAPI, QUEUES_LIST_LIMIT } from '@/lib/api/queues';
 import { jobsAPI, DLQ_PURGE_MAX_LIMIT, DLQ_RETRY_MAX_LIMIT } from '@/lib/api/jobs';
-import { workersAPI } from '@/lib/api/workers';
+import { workersAPI, WORKERS_LIST_LIMIT } from '@/lib/api/workers';
 import {
+  homeWorkerHealth,
+  liveLanes,
   mergeHomeQueues,
-  reconcileWorkerHealth,
+  overviewTime,
+  OVERVIEW_QUEUE_LIMIT,
+  queueBacklog,
   scheduledCountFromOverview,
   scheduledCountFromStats,
+  uncountedBacklog,
   visibleHomeQueues,
+  type HomeQueueRow,
+  type HomeWorkerHealth,
 } from '@/lib/dashboard/operations';
+import { describeDlqRetry } from '@/lib/dashboard/dlq-retry';
 import { DangerConfirmDialog } from '@/components/ui/danger-confirm-dialog';
 import { queryKeys } from '@/lib/query-client';
 import { useAuthStore } from '@/stores/auth';
 import { isQueueScopedKey } from '@/lib/utils/key-scope';
 import { toast } from 'sonner';
 import {
-  Briefcase,
+  Key,
   Layers,
   CheckCircle2,
   AlertCircle,
   AlertTriangle,
-  Activity,
   Plus,
   Play,
   Pause,
@@ -49,23 +58,19 @@ import {
   Trash2,
   RotateCcw,
   ChevronRight,
-  Calendar,
-  GitBranch,
-  Key,
-  Webhook,
   ExternalLink,
   Skull,
   Database,
 } from 'lucide-react';
+import { Figure, Figures } from '@/components/ui/figures';
+import { Panel } from '@/components/ui/panel';
 import { StatusDistributionChart } from './charts/StatusDistributionChart';
 import { TrendsSection } from './TrendsSection';
 import { UsageWidget } from '@/components/usage/UsageWidget';
 import { CreateJobDialog } from '@/components/jobs/CreateJobDialog';
-import { CreateQueueDialog } from '@/components/queues/CreateQueueDialog';
-import { CreateScheduleDialog } from '@/components/schedules/CreateScheduleDialog';
-import { CreateWorkflowDialog } from '@/components/workflows/CreateWorkflowDialog';
+import { LiveLine } from '@/components/thread/LiveLine';
 import { CreateApiKeyDialog } from '@/components/settings/CreateApiKeyDialog';
-import { CreateWebhookDialog } from '@/components/settings/CreateWebhookDialog';
+import { CreateQueueDialog } from '@/components/queues/CreateQueueDialog';
 import type { Job, DashboardData } from '@/lib/types';
 
 /** Re-render periodically so relative "last updated" text stays fresh. */
@@ -87,12 +92,35 @@ interface Signal {
   id: string;
   severity: SignalSeverity;
   message: string;
-  href: string;
+  href?: string;
 }
 
-function computeSignals(data: DashboardData | undefined): Signal[] {
+function isUp(status: string | undefined): boolean {
+  return status === undefined || ['ok', 'healthy'].includes(status.toLowerCase());
+}
+
+function computeSignals(
+  data: DashboardData | undefined,
+  queues: HomeQueueRow[],
+  workers: HomeWorkerHealth
+): Signal[] {
   if (!data) return [];
   const signals: Signal[] = [];
+
+  if (!isUp(data.system?.database_status)) {
+    signals.push({
+      id: 'database',
+      severity: 'critical',
+      message: `Spooled reports its database as ${data.system.database_status}`,
+    });
+  }
+  if (!isUp(data.system?.cache_status)) {
+    signals.push({
+      id: 'cache',
+      severity: 'warning',
+      message: `Spooled reports its cache as ${data.system.cache_status}; live updates may be late`,
+    });
+  }
 
   const deadletter = data.jobs?.deadletter ?? 0;
   if (deadletter > 0) {
@@ -107,17 +135,29 @@ function computeSignals(data: DashboardData | undefined): Signal[] {
   // Scheduled jobs (delayed jobs, retries waiting for their backoff) are
   // normal work, not an incident: they are a neutral stat in "Current state".
 
-  const unhealthyWorkers = data.workers?.unhealthy ?? 0;
-  if (unhealthyWorkers > 0) {
+  if (workers.unhealthy > 0) {
     signals.push({
       id: 'workers',
       severity: 'critical',
-      message: `${unhealthyWorkers} worker${unhealthyWorkers === 1 ? '' : 's'} unhealthy`,
+      message: `${workers.unhealthy} worker${workers.unhealthy === 1 ? '' : 's'} unhealthy`,
       href: '/workers',
     });
   }
 
-  const pausedQueues = (data.queues ?? []).filter((q) => q.paused);
+  const totalPending = data.jobs?.pending ?? 0;
+
+  // Offline alone is no incident: a worker that was shut down on purpose is listed as offline
+  // for a week. It is one when nobody is left to take the jobs that wait.
+  if (workers.online === 0 && (workers.offline ?? 0) > 0 && totalPending > 0) {
+    signals.push({
+      id: 'no-workers',
+      severity: 'warning',
+      message: `No worker is online and ${formatNumber(totalPending)} job${totalPending === 1 ? ' is' : 's are'} pending`,
+      href: '/workers',
+    });
+  }
+
+  const pausedQueues = queues.filter((q) => q.paused);
   if (pausedQueues.length > 0) {
     const names = pausedQueues
       .slice(0, 3)
@@ -144,30 +184,57 @@ function computeSignals(data: DashboardData | undefined): Signal[] {
     });
   }
 
-  const totalPending = data.jobs?.pending ?? 0;
-  const busiestQueue = [...(data.queues ?? [])].sort(
-    (a, b) => b.pending + b.processing - (a.pending + a.processing)
-  )[0];
-  if (busiestQueue && totalPending >= 20 && busiestQueue.pending / totalPending >= 0.6) {
+  const busiestQueue = [...queues].sort((a, b) => queueBacklog(b) - queueBacklog(a))[0];
+  const busiestPending = busiestQueue?.pending ?? 0;
+  const uncounted = uncountedBacklog(data.jobs, data.queues)?.pending ?? 0;
+  if (totalPending >= 20 && busiestPending / totalPending >= 0.6) {
     signals.push({
       id: 'backlog',
       severity: 'warning',
-      message: `Backlog concentrated in "${busiestQueue.name}" (${formatNumber(busiestQueue.pending)} pending)`,
+      message: `Backlog concentrated in "${busiestQueue.name}" (${formatNumber(busiestPending)} pending)`,
       href: `/jobs?queue=${busiestQueue.name}&status=pending`,
+    });
+  } else if (totalPending >= 20 && uncounted / totalPending >= 0.6) {
+    signals.push({
+      id: 'backlog',
+      severity: 'warning',
+      message: `Other queues hold ${formatNumber(uncounted)} of ${formatNumber(totalPending)} pending jobs`,
+      href: '/jobs?status=pending',
     });
   }
 
   return signals;
 }
 
-function IncidentBand({ signals, isLoading }: { signals: Signal[]; isLoading: boolean }) {
+function IncidentBand({
+  signals,
+  isLoading,
+  unchecked,
+}: {
+  signals: Signal[];
+  isLoading: boolean;
+  /** What could not be loaded, so that its absence among the signals means nothing. */
+  unchecked: string[];
+}) {
   if (isLoading) {
     return <Skeleton className="h-12 w-full" />;
   }
 
+  if (signals.length === 0 && unchecked.length > 0) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-status-warning/40 bg-amber-50 px-5 py-3 text-sm">
+        <AlertTriangle className="h-4 w-4 shrink-0 text-status-warning" />
+        <span className="font-medium text-status-warning-foreground">
+          Could not check {unchecked.join(' and ')}
+        </span>
+        <span className="text-muted-foreground">— no other incidents detected</span>
+      </div>
+    );
+  }
+
   if (signals.length === 0) {
     return (
-      <div className="border-status-completed/30 bg-status-completed/5 flex items-center gap-2 rounded-sm border px-4 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-5 py-3 text-sm shadow-xs">
         <CheckCircle2 className="h-4 w-4 shrink-0 text-status-completed" />
         <span className="font-medium text-status-completed-foreground">All systems normal</span>
         <span className="text-muted-foreground">— no active incidents detected</span>
@@ -175,18 +242,28 @@ function IncidentBand({ signals, isLoading }: { signals: Signal[]; isLoading: bo
     );
   }
 
+  const critical = signals.some((signal) => signal.severity === 'critical');
+  const listed = signals.filter((signal) => signal.id !== 'dlq');
+
   return (
     <div
-      className="divide-y divide-border overflow-hidden rounded-sm border border-border"
+      className={cn(
+        'divide-y overflow-hidden rounded-lg border',
+        critical
+          ? 'divide-status-failed/20 border-status-failed/30 bg-red-50'
+          : 'divide-status-warning/30 border-status-warning/40 bg-amber-50'
+      )}
       role="alert"
     >
-      {signals.map((signal) => (
+      {/* The dead-letter queue is a line with its own buttons. */}
+      {listed.length < signals.length && <DeadLetterActionBar />}
+      {listed.map((signal) => (
         <a
           key={signal.id}
           href={signal.href}
           className={cn(
-            'hover:bg-muted/40 flex items-center justify-between gap-3 px-4 py-3 text-sm transition-colors',
-            signal.severity === 'critical' ? 'bg-status-failed/5' : 'bg-status-warning/5'
+            'flex items-center justify-between gap-3 px-5 py-3 text-sm',
+            signal.href && 'hover:underline'
           )}
         >
           <span className="flex min-w-0 items-center gap-2">
@@ -198,7 +275,7 @@ function IncidentBand({ signals, isLoading }: { signals: Signal[]; isLoading: bo
             />
             <span
               className={cn(
-                'truncate font-medium',
+                'font-medium',
                 signal.severity === 'critical'
                   ? 'text-status-failed-text'
                   : 'text-status-warning-foreground'
@@ -207,198 +284,9 @@ function IncidentBand({ signals, isLoading }: { signals: Signal[]; isLoading: bo
               {signal.message}
             </span>
           </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          {signal.href && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
         </a>
       ))}
-    </div>
-  );
-}
-
-// ============================================================================
-// Compact quick actions — de-emphasized icon strip (dialogs unchanged)
-// ============================================================================
-
-function QuickActionsStrip() {
-  const config = getRuntimeConfig();
-
-  const actions = [
-    {
-      key: 'job',
-      label: 'Create Job',
-      icon: <Briefcase className="h-4 w-4" />,
-      node: (
-        <CreateJobDialog trigger={<QuickActionButton icon={<Briefcase />} label="Create Job" />} />
-      ),
-      enabled: true,
-    },
-    {
-      key: 'queue',
-      label: 'Create Queue',
-      icon: <Layers className="h-4 w-4" />,
-      node: (
-        <CreateQueueDialog trigger={<QuickActionButton icon={<Layers />} label="Create Queue" />} />
-      ),
-      enabled: true,
-    },
-    {
-      key: 'schedule',
-      label: 'Create Schedule',
-      icon: <Calendar className="h-4 w-4" />,
-      node: config.enableSchedules ? (
-        <CreateScheduleDialog
-          trigger={<QuickActionButton icon={<Calendar />} label="Create Schedule" />}
-        />
-      ) : null,
-      enabled: config.enableSchedules,
-      disabledReason: 'Schedules are disabled',
-    },
-    {
-      key: 'workflow',
-      label: 'Create Workflow',
-      icon: <GitBranch className="h-4 w-4" />,
-      node: config.enableWorkflows ? (
-        <CreateWorkflowDialog
-          trigger={<QuickActionButton icon={<GitBranch />} label="Create Workflow" />}
-        />
-      ) : null,
-      enabled: config.enableWorkflows,
-      disabledReason: 'Workflows are disabled',
-    },
-    {
-      key: 'api-key',
-      label: 'Create API Key',
-      icon: <Key className="h-4 w-4" />,
-      node: (
-        <CreateApiKeyDialog trigger={<QuickActionButton icon={<Key />} label="Create API Key" />} />
-      ),
-      enabled: true,
-    },
-    {
-      key: 'webhook',
-      label: 'Create Webhook',
-      icon: <Webhook className="h-4 w-4" />,
-      node: (
-        <CreateWebhookDialog
-          trigger={<QuickActionButton icon={<Webhook />} label="Create Webhook" />}
-        />
-      ),
-      enabled: true,
-    },
-  ];
-
-  return (
-    <TooltipProvider>
-      <div className="flex shrink-0 items-center gap-1">
-        {actions.map((action) =>
-          action.enabled ? (
-            <Tooltip key={action.key}>
-              <TooltipTrigger asChild>
-                <span>{action.node}</span>
-              </TooltipTrigger>
-              <TooltipContent>{action.label}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Tooltip key={action.key}>
-              <TooltipTrigger asChild>
-                <span>
-                  <QuickActionButton icon={action.icon} label={action.label} disabled />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>{action.disabledReason}</TooltipContent>
-            </Tooltip>
-          )
-        )}
-      </div>
-    </TooltipProvider>
-  );
-}
-
-const QuickActionButton = React.forwardRef<
-  HTMLButtonElement,
-  {
-    icon: React.ReactNode;
-    label: string;
-    disabled?: boolean;
-  } & React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ icon, label, disabled = false, ...props }, ref) => {
-  return (
-    <Button
-      ref={ref}
-      variant="outline"
-      size="icon"
-      className="h-8 w-8"
-      disabled={disabled}
-      aria-label={label}
-      {...props}
-    >
-      <span className="flex h-4 w-4 items-center justify-center">{icon}</span>
-    </Button>
-  );
-});
-QuickActionButton.displayName = 'QuickActionButton';
-
-// ============================================================================
-// Stat rows — flat label/value rules instead of nested cards
-// ============================================================================
-
-interface StatRowProps {
-  label: string;
-  value: string;
-  caption?: string;
-  href?: string;
-  tone?: 'default' | 'failed' | 'warning' | 'completed';
-  isLoading?: boolean;
-}
-
-function StatRow({ label, value, caption, href, tone = 'default', isLoading }: StatRowProps) {
-  const toneClass =
-    tone === 'failed'
-      ? 'text-status-failed-text'
-      : tone === 'warning'
-        ? 'text-status-warning-foreground'
-        : tone === 'completed'
-          ? 'text-status-completed-foreground'
-          : 'text-foreground';
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-        <Skeleton className="h-3 w-24" />
-        <Skeleton className="h-4 w-16" />
-      </div>
-    );
-  }
-
-  const content = (
-    <div className="flex items-baseline justify-between gap-3 px-4 py-2.5">
-      <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </span>
-      <span className="flex items-baseline gap-1.5">
-        <span className={cn('text-base font-semibold tabular-nums', toneClass)}>{value}</span>
-        {caption && <span className="text-xs text-muted-foreground">{caption}</span>}
-      </span>
-    </div>
-  );
-
-  if (href) {
-    return (
-      <a href={href} className="hover:bg-muted/40 block transition-colors">
-        {content}
-      </a>
-    );
-  }
-
-  return content;
-}
-
-function StatPanel({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-sm border border-border">
-      <div className="border-b border-border px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
-      </div>
-      <div className="divide-y divide-border">{children}</div>
     </div>
   );
 }
@@ -424,10 +312,10 @@ export function DeadLetterActionBar() {
 
   const retryMutation = useMutation({
     mutationFn: (limit: number) => jobsAPI.retryDeadLetter({ limit }),
-    onSuccess: (response) => {
-      toast.success('DLQ jobs retried', {
-        description: `${response.retried_count} job(s) requeued`,
-      });
+    onSuccess: (response, requested) => {
+      const message = describeDlqRetry(requested, response);
+      const show = message.complete ? toast.success : toast.warning;
+      show(message.title, { description: message.description });
       setShowRetryDialog(false);
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.overview() });
       queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all });
@@ -472,12 +360,7 @@ export function DeadLetterActionBar() {
   }
 
   return (
-    <div
-      className={cn(
-        'flex flex-wrap items-center justify-between gap-3 rounded-sm border px-4 py-2.5',
-        deadletterCount > 0 ? 'border-status-failed/30 bg-status-failed/5' : 'border-border'
-      )}
-    >
+    <div className={cn('flex flex-wrap items-center justify-between gap-3 px-5 py-2.5')}>
       <div className="flex items-center gap-2 text-sm">
         <Skull
           className={cn(
@@ -485,14 +368,14 @@ export function DeadLetterActionBar() {
             deadletterCount > 0 ? 'text-status-failed' : 'text-muted-foreground'
           )}
         />
-        <span className="font-medium">Dead-letter queue</span>
         <span
           className={cn(
-            'font-semibold tabular-nums',
+            'font-medium',
             deadletterCount > 0 ? 'text-status-failed-text' : 'text-muted-foreground'
           )}
         >
-          {formatNumber(deadletterCount)}
+          <span className="tabular-nums">{formatNumber(deadletterCount)}</span> job
+          {deadletterCount === 1 ? '' : 's'} in the dead-letter queue
         </span>
         <a
           href="/jobs/dlq"
@@ -513,7 +396,7 @@ export function DeadLetterActionBar() {
             Retry all
           </Button>
           <Button
-            variant="destructive"
+            variant="danger"
             size="sm"
             onClick={handlePurge}
             disabled={purgeMutation.isPending}
@@ -567,8 +450,49 @@ export function DeadLetterActionBar() {
 // Queues panel — flat table, sorted by backlog, with pause/resume controls
 // ============================================================================
 
+/** A dash stands for a queue the overview did not count. */
+function QueueCounts({
+  pending,
+  processing,
+}: {
+  pending: number | null;
+  processing: number | null;
+}) {
+  return (
+    <div className="flex shrink-0 gap-3 text-xs text-muted-foreground tabular-nums">
+      <span className="sm:min-w-18 sm:text-right">
+        <span className="font-medium text-status-pending-foreground">
+          {pending === null ? '—' : formatNumber(pending)}
+        </span>{' '}
+        pending
+      </span>
+      <span className="sm:min-w-22 sm:text-right">
+        <span className="font-medium text-status-processing-text">
+          {processing === null ? '—' : formatNumber(processing)}
+        </span>{' '}
+        processing
+      </span>
+    </div>
+  );
+}
+
+/** How much waits and runs in a queue, next to the fullest one. */
+function BacklogBar({ queue, most }: { queue: HomeQueueRow; most: number }) {
+  const width = (value: number | null) => `${most > 0 ? ((value ?? 0) / most) * 100 : 0}%`;
+  return (
+    <div
+      className="hidden h-2 flex-1 overflow-hidden rounded-full bg-muted sm:flex"
+      aria-hidden="true"
+    >
+      <div className="bg-status-processing" style={{ width: width(queue.processing) }} />
+      <div className="bg-status-pending" style={{ width: width(queue.pending) }} />
+    </div>
+  );
+}
+
 export function QueuesPanel() {
   const queryClient = useQueryClient();
+  const [createOpen, setCreateOpen] = useState(false);
   const { data, isLoading } = useDashboard();
   const { data: configuredQueues, isFetched: queuesFetched } = useQuery({
     queryKey: queryKeys.queues.list(),
@@ -609,24 +533,33 @@ export function QueuesPanel() {
   // is only on GET /queues; keep it, including when it is paused.
   const queues = mergeHomeQueues(data?.queues, configuredQueues);
   const topQueues = visibleHomeQueues(queues);
+  const uncounted = uncountedBacklog(data?.jobs, data?.queues);
+  // The jobs in queues without a count take their place in the order like a queue would.
+  const uncountedAt = uncounted
+    ? topQueues.findIndex((queue) => queueBacklog(queue) < queueBacklog(uncounted))
+    : -1;
+  const uncountedRow = uncounted && (
+    <div className="flex items-center justify-between gap-3 px-5 py-2.5" key="uncounted-queues">
+      <div className="min-w-0">
+        <a href="/queues" className="font-medium hover:text-primary hover:underline">
+          Other queues
+        </a>
+        <p className="text-xs text-muted-foreground">
+          Together; the overview counts {OVERVIEW_QUEUE_LIMIT} queues one by one
+        </p>
+      </div>
+      <QueueCounts pending={uncounted.pending} processing={uncounted.processing} />
+    </div>
+  );
+  const most = Math.max(0, ...topQueues.map(queueBacklog));
   const queuesPending = isLoading || (!queuesFetched && topQueues.length === 0);
 
   return (
-    <div className="rounded-sm border border-border">
-      <div className="flex items-center justify-between border-b border-border px-4 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Queues — by backlog
-        </span>
-        <a
-          href="/queues"
-          className="flex items-center text-xs text-muted-foreground hover:text-primary"
-        >
-          View all <ChevronRight className="ml-1 h-3 w-3" />
-        </a>
-      </div>
-
+    <Panel title="Queues by backlog" href="/queues">
+      {/* Outside the empty state, which goes away when the first queue arrives. */}
+      <CreateQueueDialog trigger={null} open={createOpen} onOpenChange={setCreateOpen} />
       {queuesPending ? (
-        <div className="space-y-2 p-4">
+        <div className="stack-y-2 p-4">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-10 w-full" />
           ))}
@@ -637,102 +570,94 @@ export function QueuesPanel() {
           icon={Layers}
           compact
           action={
-            <CreateQueueDialog
-              trigger={
-                <Button variant="outline" size="sm">
-                  <Plus className="mr-2 h-4 w-4" />
-                  Create first queue
-                </Button>
-              }
-            />
+            <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>
+              <Plus className="mr-2 h-4 w-4" />
+              Create first queue
+            </Button>
           }
         />
       ) : (
         <div className="divide-y divide-border">
-          {topQueues.map((queue) => (
-            <div key={queue.name} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <a
-                  href={`/queues/${queue.name}`}
-                  className="truncate font-medium hover:text-primary hover:underline"
-                >
-                  {queue.name}
-                </a>
-                {queue.paused && (
-                  <Badge
-                    variant="outline"
-                    className="border-status-warning/50 bg-status-warning/10 shrink-0 text-status-warning-foreground"
+          {topQueues.map((queue, index) => (
+            <React.Fragment key={queue.name}>
+              {index === uncountedAt && uncountedRow}
+              <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 px-5 py-2 sm:flex">
+                <div className="flex min-w-0 items-center gap-2 sm:w-44 sm:shrink-0">
+                  <a
+                    href={`/queues/${queue.name}`}
+                    className="truncate text-sm font-medium hover:text-primary hover:underline"
                   >
-                    Paused
-                  </Badge>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-4">
-                <div className="flex gap-4 text-xs tabular-nums text-muted-foreground">
-                  <span>
-                    <span className="font-medium text-status-pending-foreground">
-                      {formatNumber(queue.pending)}
-                    </span>{' '}
-                    pending
-                  </span>
-                  <span>
-                    <span className="font-medium text-status-processing-text">
-                      {formatNumber(queue.processing)}
-                    </span>{' '}
-                    processing
-                  </span>
+                    {queue.name}
+                  </a>
+                  {queue.paused && (
+                    <Badge variant="outline" className="shrink-0 text-status-warning-foreground">
+                      Paused
+                    </Badge>
+                  )}
                 </div>
-                <div className="flex gap-1">
-                  <TooltipProvider>
-                    {queue.paused ? (
+                <BacklogBar queue={queue} most={most} />
+                <div className="col-start-1 row-start-2 sm:row-start-auto">
+                  <QueueCounts pending={queue.pending} processing={queue.processing} />
+                </div>
+                <div className="col-start-2 row-span-2 row-start-1 flex shrink-0 items-center">
+                  <div className="flex gap-1">
+                    <TooltipProvider>
+                      {queue.paused ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => resumeMutation.mutate(queue.name)}
+                              aria-label={`Resume queue ${queue.name}`}
+                              disabled={resumeMutation.isPending}
+                            >
+                              <Play className="h-4 w-4 text-status-completed" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>Resume queue</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => pauseMutation.mutate({ name: queue.name })}
+                              aria-label={`Pause queue ${queue.name}`}
+                              disabled={pauseMutation.isPending}
+                            >
+                              <Pause className="h-4 w-4 text-muted-foreground" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>Pause queue</TooltipContent>
+                        </Tooltip>
+                      )}
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            onClick={() => resumeMutation.mutate(queue.name)}
-                            disabled={resumeMutation.isPending}
-                          >
-                            <Play className="h-4 w-4 text-status-completed" />
+                          <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
+                            <a
+                              href={`/jobs?queue=${queue.name}`}
+                              aria-label={`View jobs of ${queue.name}`}
+                            >
+                              <ExternalLink className="h-4 w-4 text-muted-foreground" />
+                            </a>
                           </Button>
                         </TooltipTrigger>
-                        <TooltipContent>Resume queue</TooltipContent>
+                        <TooltipContent>View jobs</TooltipContent>
                       </Tooltip>
-                    ) : (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            onClick={() => pauseMutation.mutate({ name: queue.name })}
-                            disabled={pauseMutation.isPending}
-                          >
-                            <Pause className="h-4 w-4 text-status-warning" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Pause queue</TooltipContent>
-                      </Tooltip>
-                    )}
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <a href={`/jobs?queue=${queue.name}`}>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
-                            <ExternalLink className="h-4 w-4" />
-                          </Button>
-                        </a>
-                      </TooltipTrigger>
-                      <TooltipContent>View jobs</TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                    </TooltipProvider>
+                  </div>
                 </div>
               </div>
-            </div>
+            </React.Fragment>
           ))}
+          {uncountedAt === -1 && uncountedRow}
         </div>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -740,15 +665,28 @@ export function QueuesPanel() {
 // Recent failures panel
 // ============================================================================
 
+function failedWhen(job: Job): string {
+  return job.failed_at
+    ? `failed ${formatRelativeTime(job.failed_at)}`
+    : `created ${formatRelativeTime(job.created_at)}`;
+}
+
 function RecentFailuresPanel() {
-  const { data: failedJobs, isLoading } = useQuery({
+  const {
+    data: failedJobs,
+    isLoading,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
     // `failed` is never set on a job: a job that runs out of retries is dead-lettered.
     queryKey: queryKeys.jobs.list({ status: 'deadletter', per_page: 5 }),
     queryFn: () =>
       jobsAPI.list({
         status: 'deadletter',
         per_page: 5,
-        sort_by: 'created_at',
+        // The newest failures, not the newest jobs: a job can fail for good days after its creation.
+        sort_by: 'updated_at',
         sort_order: 'desc',
       }),
     refetchInterval: 30000,
@@ -761,6 +699,7 @@ function RecentFailuresPanel() {
     onSuccess: (job) => {
       toast.success('Job retried', { description: `Job ${job.id.slice(0, 8)}... requeued` });
       queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.overview() });
     },
     onError: (error) => {
       toast.error('Failed to retry job', {
@@ -772,57 +711,44 @@ function RecentFailuresPanel() {
   const jobs = failedJobs?.data || [];
 
   return (
-    <div className="rounded-sm border border-border">
-      <div className="flex items-center justify-between border-b border-border px-4 py-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Recent failures
-        </span>
-        <a
-          href="/jobs?status=deadletter"
-          className="flex items-center text-xs text-muted-foreground hover:text-primary"
-        >
-          View all <ChevronRight className="ml-1 h-3 w-3" />
-        </a>
-      </div>
-
+    <Panel title="Recent failures" href="/jobs?status=deadletter">
       {isLoading ? (
-        <div className="space-y-2 p-4">
+        <div className="stack-y-2 p-4">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-10 w-full" />
           ))}
         </div>
+      ) : !failedJobs ? (
+        <InlineError
+          compact
+          title="Could not load recent failures"
+          error={error}
+          onRetry={() => refetch()}
+          isRetrying={isFetching}
+        />
       ) : jobs.length === 0 ? (
         <EmptyState title="No recent failures" icon={CheckCircle2} compact />
       ) : (
         <div className="divide-y divide-border">
           {jobs.map((job: Job) => (
-            <div key={job.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+            <div key={job.id} className="flex items-center justify-between gap-3 px-5 py-2.5">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <a
-                    href={`/jobs/${job.id}`}
-                    className="truncate font-mono text-sm hover:underline"
-                  >
-                    {job.id.slice(0, 8)}...
-                  </a>
-                  <Badge
-                    variant="outline"
-                    className={
-                      job.status === 'deadletter'
-                        ? 'border-status-failed/60 bg-status-failed/10 shrink-0 text-status-failed-text'
-                        : 'border-status-failed/40 bg-status-failed/5 shrink-0 text-status-failed-text'
-                    }
-                  >
-                    {job.status}
-                  </Badge>
-                </div>
+                {/* What went wrong comes first; which job it was follows. */}
+                <a
+                  href={`/jobs/${job.id}`}
+                  className="block truncate text-sm font-medium hover:underline"
+                >
+                  {job.error?.message || 'Failed without a message'}
+                </a>
                 <p className="truncate text-xs text-muted-foreground">
-                  {job.job_type} • {job.queue}
+                  {[job.queue, job.job_type].filter(Boolean).join(' · ')} ·{' '}
+                  <span className="font-mono">{job.id.slice(0, 8)}</span>
+                  <span className="sm:hidden"> · {failedWhen(job)}</span>
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="whitespace-nowrap text-xs text-muted-foreground">
-                  {formatRelativeTime(job.created_at)}
+                <span className="hidden text-xs whitespace-nowrap text-muted-foreground sm:inline">
+                  {failedWhen(job)}
                 </span>
                 {(job.status === 'deadletter' || job.status === 'failed') && (
                   <TooltipProvider>
@@ -833,6 +759,7 @@ function RecentFailuresPanel() {
                           size="icon"
                           className="h-8 w-8"
                           onClick={() => retryMutation.mutate(job.id)}
+                          aria-label={`Retry job ${job.id.slice(0, 8)}`}
                           disabled={retryMutation.isPending}
                         >
                           <RefreshCw className="h-4 w-4" />
@@ -847,7 +774,7 @@ function RecentFailuresPanel() {
           ))}
         </div>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -857,9 +784,9 @@ function RecentFailuresPanel() {
 
 function DashboardSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <div className="flex items-center justify-between">
-        <div className="space-y-2">
+        <div className="stack-y-2">
           <Skeleton className="h-8 w-48" />
           <Skeleton className="h-4 w-64" />
         </div>
@@ -876,12 +803,40 @@ function DashboardSkeleton() {
   );
 }
 
+/** The second number of an activity figure: the same count for the last hour. */
+function WithLastHour({ value, failed = false }: { value: number | undefined; failed?: boolean }) {
+  if (value === undefined) return <>last 24 h</>;
+  return (
+    <>
+      last 24 h ·{' '}
+      <span className={cn('tabular-nums', failed && value > 0 && 'text-status-failed-text')}>
+        {formatNumber(value)}
+      </span>{' '}
+      in the last hour
+    </>
+  );
+}
+
 // ============================================================================
 // Main
 // ============================================================================
 
 export function DashboardHomeEnhanced() {
-  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useDashboard();
+  const {
+    data,
+    isLoading: isPendingLoad,
+    isFetching,
+    error,
+    refetch,
+    dataUpdatedAt,
+    errorUpdateCount,
+  } = useDashboard();
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
+  });
   useTick(15000);
   const workersQuery = useQuery({
     queryKey: queryKeys.workers.list(),
@@ -902,16 +857,14 @@ export function DashboardHomeEnhanced() {
     refetchInterval: 30000,
   });
 
-  if (error) {
+  if (loadError) {
     return (
       <div className="flex h-[400px] items-center justify-center">
         <Card className="max-w-md">
           <CardContent className="p-6 text-center">
             <AlertCircle className="mx-auto mb-4 h-12 w-12 text-destructive" />
             <h3 className="mb-2 text-lg font-semibold">Failed to load dashboard</h3>
-            <p className="mb-4 text-sm text-muted-foreground">
-              {error instanceof Error ? error.message : 'An error occurred'}
-            </p>
+            <p className="mb-4 text-sm text-muted-foreground">{loadError.message}</p>
             <Button onClick={() => refetch()}>Retry</Button>
           </CardContent>
         </Card>
@@ -930,9 +883,11 @@ export function DashboardHomeEnhanced() {
     scheduledFromOverview ??
     (statsQuery.isSuccess ? scheduledCountFromStats(statsQuery.data) : undefined);
   const queues = mergeHomeQueues(data?.queues, queuesQuery.data);
-  const workerHealth = reconcileWorkerHealth(
+  const workers = homeWorkerHealth(
     data?.workers,
-    workersQuery.isSuccess ? workersQuery.data : undefined
+    workersQuery.data,
+    overviewTime(system),
+    WORKERS_LIST_LIMIT
   );
   const workersReady = workersQuery.isFetched;
   const queuesReady = queuesQuery.isFetched;
@@ -942,175 +897,187 @@ export function DashboardHomeEnhanced() {
   // in the gap before those fallbacks return.
   const supplementsPending =
     !workersReady || !queuesReady || (scheduledFromOverview === undefined && !statsQuery.isFetched);
-  const signals = computeSignals(
-    data && jobs
-      ? {
-          ...data,
-          jobs: scheduledCount !== undefined ? { ...jobs, scheduled: scheduledCount } : jobs,
-          queues,
-          workers: workerHealth,
-        }
-      : data
-  );
+  const signals = computeSignals(data, queues, workers);
+  const unchecked = [
+    ...(workersQuery.isFetched && !workersQuery.data ? ['the workers'] : []),
+    ...(queuesQuery.isFetched && !queuesQuery.data ? ['the queues'] : []),
+  ];
 
   const freshnessLabel = dataUpdatedAt ? formatRelativeTime(new Date(dataUpdatedAt)) : 'never';
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Operations</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Operations</h1>
           <p className="text-sm text-muted-foreground">
             Snapshot updated <span className="tabular-nums">{freshnessLabel}</span>
             {isFetching && ' · refreshing…'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <QuickActionsStrip />
-          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-            <Activity className={cn('mr-2 h-4 w-4', isFetching && 'animate-pulse')} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" onClick={() => refetch()} disabled={isFetching}>
+            <RefreshCw className={cn('h-4 w-4', isFetching && 'animate-spin')} />
             Refresh
           </Button>
+          <CreateApiKeyDialog
+            trigger={
+              <Button variant="outline">
+                <Key className="h-4 w-4" />
+                Create API Key
+              </Button>
+            }
+          />
+          <CreateJobDialog
+            trigger={
+              <Button>
+                <Plus className="h-4 w-4" />
+                Create Job
+              </Button>
+            }
+          />
         </div>
       </div>
 
+      <RefreshFailed error={refreshError} />
+
       {/* Incident detection — highest priority, first thing an operator sees */}
-      <IncidentBand signals={signals} isLoading={supplementsPending} />
+      <IncidentBand signals={signals} isLoading={supplementsPending} unchecked={unchecked} />
 
-      {/* Dead-letter queue — always visible, actionable when non-empty */}
-      <DeadLetterActionBar />
+      {jobs && queuesReady && (
+        <LiveLine
+          queues={liveLanes(queues, jobs)}
+          processing={jobs.processing}
+          completed24h={jobs.completed_24h}
+          deadletter={jobs.deadletter}
+          workers={workersReady ? workers.online : undefined}
+        />
+      )}
 
-      {/* Current state vs. windowed totals — explicit units, no equal-weight KPI grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <StatPanel title="Current state">
-          <StatRow
-            label="Pending"
-            value={jobs ? formatNumber(jobs.pending) : '—'}
-            href="/jobs?status=pending"
-          />
-          <StatRow
-            label="Scheduled"
-            value={scheduledCount !== undefined ? formatNumber(scheduledCount) : '—'}
-            href="/jobs?status=scheduled"
-          />
-          <StatRow
-            label="Processing"
-            value={jobs ? formatNumber(jobs.processing) : '—'}
-            href="/jobs?status=processing"
-          />
-          <StatRow
-            label="Workers healthy"
-            value={
-              workersReady
-                ? `${formatNumber(workerHealth.healthy)} / ${formatNumber(workerHealth.total)}`
-                : '—'
-            }
-            tone={!workersReady ? 'default' : workerHealth.unhealthy > 0 ? 'warning' : 'completed'}
-            href="/workers"
-          />
-          <StatRow
-            label="Queues paused"
-            value={queuesReady ? `${pausedCount} / ${queues.length}` : '—'}
-            tone={!queuesReady ? 'default' : pausedCount > 0 ? 'warning' : 'default'}
-            href="/queues"
-          />
-          <StatRow
-            label="Dead-letter"
-            value={jobs ? formatNumber(jobs.deadletter) : '—'}
-            tone={jobs && jobs.deadletter > 0 ? 'failed' : 'default'}
-            href="/jobs/dlq"
-          />
-        </StatPanel>
+      {/* What is true now, then what happened: each number names its window. */}
+      <Figures title="Current state" className="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+        <Figure
+          label="Pending"
+          value={jobs ? formatNumber(jobs.pending) : '—'}
+          href="/jobs?status=pending"
+        />
+        <Figure
+          label="Scheduled"
+          value={scheduledCount !== undefined ? formatNumber(scheduledCount) : '—'}
+          href="/jobs?status=scheduled"
+        />
+        <Figure
+          label="Processing"
+          value={jobs ? formatNumber(jobs.processing) : '—'}
+          href="/jobs?status=processing"
+        />
+        <Figure
+          label="Workers healthy"
+          value={
+            workersReady
+              ? `${formatNumber(workers.healthy)} / ${formatNumber(workers.online)}`
+              : '—'
+          }
+          caption={
+            !workersReady || workers.offline === 0
+              ? undefined
+              : workers.offline === null
+                ? 'offline ones included'
+                : `${formatNumber(workers.offline)} offline`
+          }
+          tone={workersReady && workers.unhealthy > 0 ? 'warning' : 'default'}
+          href="/workers"
+        />
+        <Figure
+          label="Queues paused"
+          value={
+            // The list ends at its limit, so a full one is not the number of queues.
+            queuesQuery.data
+              ? `${pausedCount} / ${queues.length}${queuesQuery.data.length >= QUEUES_LIST_LIMIT ? '+' : ''}`
+              : '—'
+          }
+          tone={pausedCount > 0 ? 'warning' : 'default'}
+          href="/queues"
+        />
+        <Figure
+          label="Dead-letter"
+          value={jobs ? formatNumber(jobs.deadletter) : '—'}
+          tone={jobs && jobs.deadletter > 0 ? 'failed' : 'default'}
+          href="/jobs/dlq"
+        />
+      </Figures>
 
-        <StatPanel title="Windowed activity">
-          <StatRow
-            label="Created"
-            value={recentActivity ? formatNumber(recentActivity.jobs_created_1h) : '—'}
-            caption="last 1h"
-            href="/jobs"
-          />
-          <StatRow
-            label="Completed"
-            value={recentActivity ? formatNumber(recentActivity.jobs_completed_1h) : '—'}
-            caption="last 1h"
-            tone="completed"
-            href="/jobs?status=completed"
-          />
-          <StatRow
-            label="Failed"
-            value={recentActivity ? formatNumber(recentActivity.jobs_failed_1h) : '—'}
-            caption="last 1h"
-            tone={recentActivity && recentActivity.jobs_failed_1h > 0 ? 'failed' : 'default'}
-            href="/jobs?status=deadletter"
-          />
-          <StatRow
-            label="Completed"
-            value={jobs ? formatNumber(jobs.completed_24h) : '—'}
-            caption="last 24h"
-            href="/jobs?status=completed"
-          />
-          <StatRow
-            label="Failed"
-            value={jobs ? formatNumber(jobs.failed_24h) : '—'}
-            caption="last 24h"
-            tone={jobs && jobs.failed_24h > 0 ? 'failed' : 'default'}
-            href="/jobs?status=deadletter"
-          />
-          <StatRow
-            label="Avg wait"
-            value={jobs?.avg_wait_time_ms != null ? formatDuration(jobs.avg_wait_time_ms) : '—'}
-          />
-          <StatRow
-            label="Avg processing"
-            value={
-              jobs?.avg_processing_time_ms != null
-                ? formatDuration(jobs.avg_processing_time_ms)
-                : '—'
-            }
-          />
-        </StatPanel>
-      </div>
+      <Figures title="Activity" className="grid-cols-2 lg:grid-cols-5">
+        <Figure
+          label="Created"
+          value={recentActivity ? formatNumber(recentActivity.jobs_created_1h) : '—'}
+          caption="last hour"
+          href="/jobs"
+        />
+        <Figure
+          label="Completed"
+          value={jobs ? formatNumber(jobs.completed_24h) : '—'}
+          caption={<WithLastHour value={recentActivity?.jobs_completed_1h} />}
+          href="/jobs?status=completed"
+        />
+        <Figure
+          label="Failed"
+          value={jobs ? formatNumber(jobs.failed_24h) : '—'}
+          caption={<WithLastHour value={recentActivity?.jobs_failed_1h} failed />}
+          tone={jobs && jobs.failed_24h > 0 ? 'failed' : 'default'}
+          href="/jobs?status=deadletter"
+        />
+        <Figure
+          label="Avg wait"
+          value={jobs?.avg_wait_time_ms != null ? formatDuration(jobs.avg_wait_time_ms) : '—'}
+          caption="before a worker takes it"
+        />
+        <Figure
+          label="Avg processing"
+          value={
+            jobs?.avg_processing_time_ms != null ? formatDuration(jobs.avg_processing_time_ms) : '—'
+          }
+          caption="in the worker"
+          className="col-span-2 lg:col-span-1"
+        />
+      </Figures>
 
-      {/* Queues by backlog */}
-      <QueuesPanel />
-
-      {/* Recent failures */}
-      <RecentFailuresPanel />
-
-      {/* Trends (client-sampled) */}
-      <TrendsSection dashboardData={data} />
-
-      {/* Status distribution */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Status distribution</CardTitle>
-          <CardDescription>Breakdown of current + 24h job statuses</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="h-[300px]">
-            {jobs ? (
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
+        <div className="stack-y-6 min-w-0 xl:col-span-2">
+          <QueuesPanel />
+          <RecentFailuresPanel />
+          {/* Sampled in this browser while the page is open */}
+          <TrendsSection dashboardData={data} />
+        </div>
+        <div className="stack-y-6 min-w-0">
+          <Card>
+            <CardHeader>
+              <CardTitle>Status distribution</CardTitle>
+              <CardDescription>Jobs by current status; completed in the last 24h</CardDescription>
+            </CardHeader>
+            <CardContent>
               <StatusDistributionChart
-                data={{
-                  pending: jobs.pending,
-                  processing: jobs.processing,
-                  completed: jobs.completed_24h,
-                  failed: jobs.failed_24h,
-                  deadletter: jobs.deadletter,
-                }}
+                data={
+                  jobs && {
+                    // No part for failed_24h: those jobs are in the dead-letter count already.
+                    pending: jobs.pending,
+                    scheduled: scheduledCount,
+                    processing: jobs.processing,
+                    completed: jobs.completed_24h,
+                    deadletter: jobs.deadletter,
+                  }
+                }
               />
-            ) : (
-              <div className="flex h-full items-center justify-center text-muted-foreground">
-                No data available
-              </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
+          <UsageWidget />
+        </div>
+      </div>
 
       {/* Diagnostics — compact, not hero */}
       {system && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-sm border border-border px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
           <Database className="h-3.5 w-3.5" />
           <span>
             v<span className="font-mono">{system.version}</span>
@@ -1125,8 +1092,7 @@ export function DashboardHomeEnhanced() {
           <span className="font-mono">{system.environment}</span>
           <span
             className={cn(
-              system.database_status.toLowerCase() === 'ok' ||
-                system.database_status.toLowerCase() === 'healthy'
+              isUp(system.database_status)
                 ? 'text-status-completed-foreground'
                 : 'text-status-warning-foreground'
             )}
@@ -1135,8 +1101,7 @@ export function DashboardHomeEnhanced() {
           </span>
           <span
             className={cn(
-              system.cache_status.toLowerCase() === 'ok' ||
-                system.cache_status.toLowerCase() === 'healthy'
+              isUp(system.cache_status)
                 ? 'text-status-completed-foreground'
                 : 'text-status-warning-foreground'
             )}
@@ -1145,9 +1110,6 @@ export function DashboardHomeEnhanced() {
           </span>
         </div>
       )}
-
-      {/* Usage & limits */}
-      <UsageWidget />
     </div>
   );
 }

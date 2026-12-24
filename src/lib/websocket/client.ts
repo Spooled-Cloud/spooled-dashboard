@@ -17,13 +17,13 @@ import type { WebSocketEvent } from '@/lib/types';
 type EventCallback = (event: WebSocketEvent) => void;
 type ConnectionCallback = () => void;
 type ConnectionState =
-  | 'connecting'
-  | 'live'
-  | 'reconnecting'
-  | 'degraded'
-  | 'offline'
-  | 'auth_failed'
-  | 'stopped';
+  'connecting' | 'live' | 'reconnecting' | 'degraded' | 'offline' | 'auth_failed' | 'stopped';
+
+/**
+ * The state of a page that has just loaded, and the one its server HTML is rendered with. It is
+ * about to connect: calling that "offline" showed a broken connection on every page load.
+ */
+export const INITIAL_CONNECTION_STATE: ConnectionState = 'connecting';
 
 interface WebSocketClientOptions {
   reconnectInterval?: number;
@@ -32,6 +32,8 @@ interface WebSocketClientOptions {
   maxBackoffMs?: number;
   /** How long to wait for any server message after a Ping before the socket is treated as dead */
   pongTimeoutMs?: number;
+  /** How long a socket must stay open before the backoff starts again from the beginning */
+  stableAfterMs?: number;
 }
 
 const DEFAULT_OPTIONS: Required<WebSocketClientOptions> = {
@@ -40,6 +42,7 @@ const DEFAULT_OPTIONS: Required<WebSocketClientOptions> = {
   heartbeatInterval: 30000,
   maxBackoffMs: 30000,
   pongTimeoutMs: 10000,
+  stableAfterMs: 10000,
 };
 
 /** Close codes the backend uses for an expired token / revoked session (policy violation). */
@@ -187,6 +190,7 @@ class WebSocketClient {
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimeout: ReturnType<typeof setInterval> | null = null;
   private pongTimeout: ReturnType<typeof setTimeout> | null = null;
+  private stableTimeout: ReturnType<typeof setTimeout> | null = null;
   /** Bumped whenever a pending connect-after-config-load must be abandoned */
   private connectEpoch = 0;
   private waitingForConfig = false;
@@ -198,7 +202,7 @@ class WebSocketClient {
   private stateListeners = new Set<(state: ConnectionState) => void>();
   private isManualClose = false;
   private accessToken: string | null = null;
-  private connectionState: ConnectionState = 'offline';
+  private connectionState: ConnectionState = INITIAL_CONNECTION_STATE;
   private lastEventAt: string | null = null;
   private onlineHandler: (() => void) | null = null;
   private offlineHandler: (() => void) | null = null;
@@ -286,10 +290,17 @@ class WebSocketClient {
     this.listenersAttached = true;
 
     this.onlineHandler = () => {
-      if (this.accessToken && !this.isConnected()) {
-        this.reconnectAttempts = 0;
-        this.connect();
+      if (!this.accessToken) return;
+      if (this.isConnected()) {
+        // A short drop that the connection survived. Ask for a sign of life: without one the
+        // socket is replaced.
+        this.setState('live');
+        this.sendCommand({ cmd: 'Ping' });
+        this.armPongTimeout();
+        return;
       }
+      this.reconnectAttempts = 0;
+      this.connect();
     };
     this.offlineHandler = () => {
       this.setState('offline');
@@ -473,9 +484,13 @@ class WebSocketClient {
   }
 
   private handleOpen() {
-    this.reconnectAttempts = 0;
     this.setState('live');
     this.startHeartbeat();
+    // A server that accepts the socket and closes it at once (its Redis is down) must not be
+    // asked again every second: only a connection that lasts resets the backoff.
+    this.stableTimeout = setTimeout(() => {
+      this.reconnectAttempts = 0;
+    }, this.options.stableAfterMs);
 
     for (const channel of this.subscriptions.keys()) {
       this.sendSubscribe(channel);
@@ -485,8 +500,9 @@ class WebSocketClient {
   }
 
   private handleMessage(event: MessageEvent) {
-    // Any frame proves the connection is alive.
+    // Any frame proves the connection is alive, whatever the browser said about the network.
     this.clearPongTimeout();
+    if (this.connectionState !== 'live' && this.isConnected()) this.setState('live');
     try {
       const raw = JSON.parse(event.data) as BackendEnvelope;
       const normalized = normalizeEvent(raw);
@@ -494,11 +510,11 @@ class WebSocketClient {
         return;
       }
 
-      // Ignore keepalive pings for query invalidation; still track liveness
-      this.lastEventAt = normalized.timestamp;
+      // A keepalive is no event: "last event 5s ago" would be true of every idle connection.
       if (normalized.type === 'ping') {
         return;
       }
+      this.lastEventAt = normalized.timestamp;
 
       this.globalListeners.forEach((cb) => cb(normalized));
 
@@ -596,6 +612,10 @@ class WebSocketClient {
 
   private stopHeartbeat() {
     this.clearPongTimeout();
+    if (this.stableTimeout) {
+      clearTimeout(this.stableTimeout);
+      this.stableTimeout = null;
+    }
     if (this.heartbeatTimeout) {
       clearInterval(this.heartbeatTimeout);
       this.heartbeatTimeout = null;

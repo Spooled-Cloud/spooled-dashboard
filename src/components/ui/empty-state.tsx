@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils/cn';
+import { LooseThread } from '@/components/thread/SpoolGlyph';
 import { FileQuestion, Inbox, Search, FolderOpen, type LucideIcon } from 'lucide-react';
 
 type EmptyStateVariant = 'default' | 'search' | 'filter' | 'empty';
@@ -52,20 +53,18 @@ export function EmptyState({
       transition={{ duration: 0.2, ease: 'easeOut' }}
       className={cn(
         'flex flex-col items-center justify-center text-center',
-        compact ? 'px-4 py-8' : 'px-6 py-16',
+        compact ? 'px-4 py-8' : 'px-6 py-14',
         className
       )}
     >
-      <div
-        className={cn(
-          'mb-4 flex items-center justify-center rounded-full bg-muted',
-          compact ? 'h-12 w-12' : 'h-16 w-16'
-        )}
-      >
-        <Icon className={cn('text-muted-foreground', compact ? 'h-6 w-6' : 'h-8 w-8')} />
-      </div>
+      {/* Nothing there yet: the bare spool. Nothing found: the icon of the search. */}
+      {compact || variant === 'search' || variant === 'filter' ? (
+        <Icon className="mb-3 h-6 w-6 text-muted-foreground/70" strokeWidth={1.5} />
+      ) : (
+        <LooseThread className="mb-5" />
+      )}
 
-      <h3 className={cn('font-semibold text-foreground', compact ? 'text-base' : 'text-lg')}>
+      <h3 className={cn('font-semibold text-foreground', compact ? 'text-sm' : 'text-base')}>
         {title}
       </h3>
 

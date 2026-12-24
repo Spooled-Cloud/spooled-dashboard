@@ -20,8 +20,18 @@ import {
 } from '@/components/ui/select';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Plus, Copy, Check, AlertTriangle, Building2 } from 'lucide-react';
+import { OneTimeSecretFooter } from '@/components/ui/one-time-secret-footer';
 import { adminAPI, type CreateOrgResponse } from '@/lib/api/admin';
-import { copyText } from '@/lib/utils/clipboard';
+import { useOneTimeSecret } from '@/lib/hooks/useOneTimeSecret';
+import {
+  SLUG_PATTERN,
+  organizationNameError,
+  organizationSlugError,
+  slugFromName,
+} from '@/lib/utils/organization-rules';
+
+/** Leaves the plan out of the request: the server uses its own default for new organizations. */
+const SERVER_DEFAULT_PLAN = 'default';
 
 interface CreateOrganizationDialogProps {
   onSuccess?: () => void;
@@ -32,60 +42,52 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<CreateOrgResponse | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
 
   // Form fields
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [billingEmail, setBillingEmail] = useState('');
-  const [planTier, setPlanTier] = useState('free');
+  const [planTier, setPlanTier] = useState(SERVER_DEFAULT_PLAN);
 
   const resetForm = () => {
     setName('');
     setSlug('');
     setBillingEmail('');
-    setPlanTier('free');
+    setPlanTier(SERVER_DEFAULT_PLAN);
     setError('');
     setResult(null);
-    setCopied(false);
-    setCopyFailed(false);
   };
 
   const handleOpenChange = (newOpen: boolean) => {
+    // The organization is made whatever happens to the dialog: stay open to show its key.
+    if (!newOpen && isLoading) return;
     if (!newOpen) {
+      if (result) onSuccess?.();
       resetForm();
     }
     setOpen(newOpen);
   };
-
-  const generateSlug = (orgName: string) => {
-    return orgName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 50);
-  };
+  const secret = useOneTimeSecret(result?.api_key.key, () => handleOpenChange(false));
 
   const handleNameChange = (newName: string) => {
+    // The slug follows the name until it is edited by hand.
+    if (!slug || slug === slugFromName(name)) setSlug(slugFromName(newName));
     setName(newName);
-    // Auto-generate slug from name if slug is empty or matches previous auto-generated
-    if (!slug || slug === generateSlug(name)) {
-      setSlug(generateSlug(newName));
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    const invalid = organizationNameError(name.trim()) ?? organizationSlugError(slug);
+    setError(invalid ?? '');
+    if (invalid) return;
     setIsLoading(true);
 
     try {
       const response = await adminAPI.createOrganization({
-        name,
+        name: name.trim(),
         slug,
         billing_email: billingEmail || undefined,
-        plan_tier: planTier,
+        plan_tier: planTier === SERVER_DEFAULT_PLAN ? undefined : planTier,
       });
       setResult(response);
     } catch (err) {
@@ -95,36 +97,15 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
     }
   };
 
-  const handleCopyKey = async () => {
-    if (result?.api_key.key) {
-      if (await copyText(result.api_key.key)) {
-        setCopyFailed(false);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } else {
-        // Clipboard blocked: the key is shown once, so point at the selectable text
-        setCopied(false);
-        setCopyFailed(true);
-      }
-    }
-  };
-
-  const handleClose = () => {
-    if (result) {
-      onSuccess?.();
-    }
-    handleOpenChange(false);
-  };
-
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={(o) => (o ? handleOpenChange(true) : secret.requestClose())}>
       <DialogTrigger asChild>
         <Button>
           <Plus className="mr-2 h-4 w-4" />
           Create Organization
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg" onCopy={result ? secret.noteCopied : undefined}>
         {!result ? (
           <>
             <DialogHeader>
@@ -136,15 +117,15 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
                 Create a new organization with an initial API key.
               </DialogDescription>
             </DialogHeader>
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="stack-y-4">
               {error && (
-                <div className="bg-destructive/10 flex items-center gap-2 rounded-md p-3 text-sm text-destructive">
+                <div className="flex items-center gap-2 rounded-md p-3 text-sm text-destructive">
                   <AlertTriangle className="h-4 w-4" />
                   {error}
                 </div>
               )}
 
-              <div className="space-y-2">
+              <div className="stack-y-2">
                 <Label htmlFor="name">Organization Name</Label>
                 <Input
                   id="name"
@@ -157,7 +138,7 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
                 />
               </div>
 
-              <div className="space-y-2">
+              <div className="stack-y-2">
                 <Label htmlFor="slug">Slug</Label>
                 <Input
                   id="slug"
@@ -167,14 +148,15 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
                   required
                   minLength={3}
                   maxLength={50}
-                  pattern="^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                  pattern={SLUG_PATTERN}
+                  title="Starts with a letter; lowercase letters, digits and single hyphens"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Lowercase letters, numbers, and hyphens only
+                  3 to 50 lowercase letters, digits and hyphens, starting with a letter
                 </p>
               </div>
 
-              <div className="space-y-2">
+              <div className="stack-y-2">
                 <Label htmlFor="billing_email">Billing Email (optional)</Label>
                 <Input
                   id="billing_email"
@@ -185,13 +167,14 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
                 />
               </div>
 
-              <div className="space-y-2">
+              <div className="stack-y-2">
                 <Label htmlFor="plan_tier">Plan Tier</Label>
                 <Select value={planTier} onValueChange={setPlanTier}>
-                  <SelectTrigger>
+                  <SelectTrigger id="plan_tier">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    <SelectItem value={SERVER_DEFAULT_PLAN}>Server default</SelectItem>
                     <SelectItem value="free">Free</SelectItem>
                     <SelectItem value="starter">Starter</SelectItem>
                     <SelectItem value="pro">Pro</SelectItem>
@@ -201,7 +184,12 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
               </div>
 
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleOpenChange(false)}
+                  disabled={isLoading}
+                >
                   Cancel
                 </Button>
                 <Button type="submit" disabled={isLoading}>
@@ -223,12 +211,12 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4">
+            <div className="stack-y-4">
               <Card>
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base">Organization Details</CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-2 text-sm">
+                <CardContent className="stack-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Name:</span>
                     <span className="font-medium">{result.organization.name}</span>
@@ -257,7 +245,7 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
                 <CardContent>
                   <div className="flex items-center gap-2">
                     <code
-                      className="flex-1 break-all rounded bg-background px-3 py-2 font-mono text-xs"
+                      className="flex-1 rounded bg-background px-3 py-2 font-mono text-xs break-all"
                       data-testid="admin-created-api-key"
                     >
                       {typeof result.api_key?.key === 'string'
@@ -267,30 +255,22 @@ export function CreateOrganizationDialog({ onSuccess }: CreateOrganizationDialog
                     <Button
                       variant="outline"
                       size="icon"
-                      onClick={handleCopyKey}
+                      onClick={secret.copy}
                       disabled={typeof result.api_key?.key !== 'string'}
                       aria-label="Copy API key"
                     >
-                      {' '}
-                      {copied ? (
+                      {secret.copied ? (
                         <Check className="h-4 w-4 text-green-600" />
                       ) : (
                         <Copy className="h-4 w-4" />
                       )}
                     </Button>
                   </div>
-                  {copyFailed && (
-                    <p role="alert" className="mt-2 text-xs text-destructive">
-                      Could not copy automatically. Select the key above and copy it manually.
-                    </p>
-                  )}
                 </CardContent>
               </Card>
             </div>
 
-            <DialogFooter>
-              <Button onClick={handleClose}>Done</Button>
-            </DialogFooter>
+            <OneTimeSecretFooter secret={secret} />
           </>
         )}
       </DialogContent>

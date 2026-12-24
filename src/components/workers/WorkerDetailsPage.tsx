@@ -1,23 +1,27 @@
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Figure, Figures } from '@/components/ui/figures';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { isNotFoundAnswer } from '@/lib/query-errors';
 import { workersAPI, workerSuccessRate } from '@/lib/api/workers';
 import { queryKeys } from '@/lib/query-client';
 import { formatNumber, formatPercentage, formatRelativeTime } from '@/lib/utils/format';
-import { ArrowLeft, RefreshCw, Trash2, Activity, Circle, AlertCircle } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Trash2, Circle, AlertCircle } from 'lucide-react';
 import type { WorkerStatus } from '@/lib/types';
 import { toast } from 'sonner';
 import { DEREGISTER_CONFIRM_TEXT, DEREGISTERED_TOAST } from './deregister-text';
 
 const statusColors: Record<WorkerStatus, { badge: string; dot: string }> = {
-  active: { badge: 'bg-green-500/10 text-green-700 border-green-500', dot: 'bg-green-500' },
-  idle: { badge: 'bg-blue-500/10 text-blue-700 border-blue-500', dot: 'bg-blue-500' },
-  offline: { badge: 'bg-gray-500/10 text-gray-700 border-gray-500', dot: 'bg-gray-500' },
-  draining: { badge: 'bg-yellow-500/10 text-yellow-700 border-yellow-500', dot: 'bg-yellow-500' },
-  degraded: { badge: 'bg-amber-500/10 text-amber-800 border-amber-500', dot: 'bg-amber-500' },
+  active: { badge: 'text-status-completed-foreground', dot: 'text-status-completed' },
+  idle: { badge: 'text-status-scheduled-foreground', dot: 'text-status-scheduled' },
+  offline: { badge: 'text-status-offline-foreground', dot: 'text-status-offline' },
+  draining: { badge: 'text-status-paused-foreground', dot: 'text-status-paused' },
+  degraded: { badge: 'text-status-degraded-foreground', dot: 'text-status-degraded' },
 };
 
 function WorkerStatusBadge({ status }: { status: WorkerStatus }) {
@@ -37,13 +41,20 @@ interface WorkerDetailsContentProps {
 function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
   const {
     data: worker,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.workers.detail(workerId),
     queryFn: () => workersAPI.get(workerId),
-    refetchInterval: 3000,
+    refetchInterval: (query) => (isNotFoundAnswer(query.state.error) ? false : 3000),
+  });
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: worker,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
 
   const deregisterMutation = useMutation({
@@ -67,7 +78,7 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
+      <div className="stack-y-6">
         <Skeleton className="h-20 w-full" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <Skeleton className="h-96 w-full lg:col-span-2" />
@@ -77,17 +88,17 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
     );
   }
 
-  if (error || !worker) {
+  if (loadError || !worker) {
     return (
       <Card>
         <CardContent className="p-8 text-center">
           <AlertCircle className="mx-auto mb-4 h-12 w-12 text-destructive" />
           <p className="text-lg font-medium text-destructive">Failed to load worker</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            {error instanceof Error ? error.message : 'Worker not found'}
+            {loadError ? loadError.message : 'Worker not found'}
           </p>
           <Button variant="outline" onClick={() => window.history.back()} className="mt-4">
-            <ArrowLeft className="mr-2 h-4 w-4" />
+            <ArrowLeft className="h-4 w-4" />
             Go Back
           </Button>
         </CardContent>
@@ -102,57 +113,41 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
   const successRate = workerSuccessRate(worker);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-4">
+    <div className="stack-y-6">
+      <div className="flex flex-wrap items-center gap-4">
         <Button variant="ghost" size="sm" onClick={() => window.history.back()}>
-          <ArrowLeft className="mr-2 h-4 w-4" />
+          <ArrowLeft className="h-4 w-4" />
           Back
         </Button>
-        <div className="flex-1">
-          <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold tracking-tight">{worker.hostname}</h1>
+        <div className="min-w-0 flex-1 basis-72">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight break-all">{worker.hostname}</h1>
             <WorkerStatusBadge status={worker.status} />
           </div>
-          <p className="mt-1 font-mono text-sm text-muted-foreground">{worker.id}</p>
+          <p className="mt-1 font-mono text-sm break-all text-muted-foreground">{worker.id}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => refetch()}>
-            <RefreshCw className="mr-2 h-4 w-4" />
+            <RefreshCw className="h-4 w-4" />
             Refresh
           </Button>
           <Button
-            variant="destructive"
+            variant="danger"
             size="sm"
             onClick={handleDeregister}
             disabled={deregisterMutation.isPending}
           >
-            <Trash2 className="mr-2 h-4 w-4" />
+            <Trash2 className="h-4 w-4" />
             Deregister
           </Button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card>
-          <CardContent className="p-4">
-            <div className="mb-1 flex items-center gap-2">
-              <Activity className="h-4 w-4 text-muted-foreground" />
-              <p className="text-xs text-muted-foreground">Current Load</p>
-            </div>
-            <p className="text-2xl font-bold">
-              {worker.current_jobs} / {worker.concurrency}
-            </p>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full bg-primary transition-all"
-                style={{
-                  width: `${utilization}%`,
-                }}
-              />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <RefreshFailed error={refreshError} />
+
+      <Figures className="grid-cols-1">
+        <Figure label="Current Load" value={`${worker.current_jobs} / ${worker.concurrency}`} />
+      </Figures>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
@@ -160,7 +155,7 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
             <CardHeader>
               <CardTitle>Worker Information</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <p className="text-sm text-muted-foreground">Worker ID</p>
@@ -210,11 +205,13 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
               {worker.metadata && Object.keys(worker.metadata).length > 0 && (
                 <div>
                   <p className="mb-2 text-sm text-muted-foreground">Metadata</p>
-                  <div className="bg-muted/50 rounded-md p-3">
+                  <div className="rounded-md p-3">
                     {Object.entries(worker.metadata).map(([key, value]) => (
-                      <div key={key} className="flex justify-between py-1">
+                      <div key={key} className="flex justify-between gap-4 py-1">
                         <span className="text-xs text-muted-foreground">{key}</span>
-                        <span className="font-mono text-xs">{value}</span>
+                        <span className="font-mono text-xs break-all">
+                          {typeof value === 'string' ? value : JSON.stringify(value)}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -224,12 +221,12 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="stack-y-6">
           <Card>
             <CardHeader>
               <CardTitle>Performance</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="stack-y-4">
               <div>
                 <div className="mb-2 flex justify-between">
                   <span className="text-sm text-muted-foreground">Utilization</span>
@@ -245,7 +242,7 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
                 </div>
               </div>
               {hasCounters && (
-                <div className="space-y-2 border-t pt-4" data-testid="worker-counters">
+                <div className="stack-y-2 border-t pt-4" data-testid="worker-counters">
                   {worker.jobs_processed !== undefined && (
                     <div className="flex justify-between">
                       <span className="text-sm text-muted-foreground">Jobs processed</span>
@@ -277,22 +274,22 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
             </CardContent>
           </Card>
 
-          <Card className="border-destructive">
+          <Card>
             <CardHeader>
-              <CardTitle className="text-destructive">Danger Zone</CardTitle>
+              <CardTitle className="text-status-failed-text">Danger Zone</CardTitle>
             </CardHeader>
             <CardContent>
               <p className="mb-3 text-sm text-muted-foreground">
-                Deregistering a worker will prevent it from processing new jobs. Current jobs will
-                complete.
+                Deregistering marks the worker offline. It does not stop the worker process: if that
+                is still running, its next heartbeat brings it back online.
               </p>
               <Button
-                variant="destructive"
+                variant="danger"
                 className="w-full"
                 onClick={handleDeregister}
                 disabled={deregisterMutation.isPending}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
+                <Trash2 className="h-4 w-4" />
                 Deregister Worker
               </Button>
             </CardContent>

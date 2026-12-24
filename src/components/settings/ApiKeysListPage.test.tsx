@@ -332,7 +332,9 @@ describe('ApiKeysListPage paging', () => {
     render(<ApiKeysListPage />);
     expect(await screen.findByText('Oldest live key')).toBeInTheDocument();
     expect(screen.getByText('Total Keys').nextElementSibling).toHaveTextContent('101');
-    expect(document.querySelector('p.text-green-600')).toHaveTextContent('101');
+    expect(screen.getByText('Active', { selector: 'span' }).nextElementSibling).toHaveTextContent(
+      '101'
+    );
     expect(screen.queryByText('Only the newest 100 are shown.')).not.toBeInTheDocument();
   });
 

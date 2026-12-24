@@ -21,6 +21,7 @@
 #   DASHBOARD_IMAGE         - Docker image (default: ghcr.io/spooled-cloud/spooled-dashboard:latest)
 #   PUBLIC_API_URL          - Backend API URL
 #   PUBLIC_WS_URL           - Backend WebSocket URL (default: derived from PUBLIC_API_URL)
+#   PUBLIC_TURNSTILE_SITE_KEY - Cloudflare Turnstile key for the email sign-in form
 #   PUBLIC_SENTRY_DSN       - Sentry DSN for error tracking
 #
 # Cloudflare Tunnel Routes (configure in Zero Trust dashboard):
@@ -51,6 +52,9 @@ services:
       # Feature Flags
       PUBLIC_ENABLE_WORKFLOWS: ${PUBLIC_ENABLE_WORKFLOWS:-true}
       PUBLIC_ENABLE_SCHEDULES: ${PUBLIC_ENABLE_SCHEDULES:-true}
+
+      # Cloudflare Turnstile for the email sign-in form (optional): public site key
+      PUBLIC_TURNSTILE_SITE_KEY: ${PUBLIC_TURNSTILE_SITE_KEY:-}
 
       # Error Tracking (optional)
       PUBLIC_SENTRY_DSN: ${PUBLIC_SENTRY_DSN:-}

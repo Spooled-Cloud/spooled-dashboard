@@ -4,7 +4,7 @@ This guide covers the deployment paths that are maintained in this repository.
 
 ## Requirements
 
-- Node.js 22 LTS (`22.13.0` or newer) when building outside Docker; the image uses `node:22-alpine`
+- Node.js 26 LTS (or `22.23.4` or newer of the 22 line) when building outside Docker; the image uses `node:26-alpine`
 - Docker with Compose v2 for container deployment
 - `kubectl` for Kubernetes deployment
 - `kustomize` only when using `kustomize edit`; `kubectl apply -k` has built-in Kustomize support
@@ -17,18 +17,22 @@ The dashboard is an Astro application served by the Node adapter (`output: 'serv
 | --------------------------- | -------: | --------------------------- | ------------------------------------------------------------ |
 | `PUBLIC_API_URL`            |       No | `https://api.spooled.cloud` | Backend HTTP API base URL                                    |
 | `PUBLIC_WS_URL`             |       No | derived from API URL        | Backend WebSocket base URL                                   |
-| `PUBLIC_SENTRY_DSN`         |       No | unset                       | Enables Sentry browser reporting at build time               |
+| `PUBLIC_SENTRY_DSN`         |       No | unset                       | Enables Sentry browser reporting                             |
 | `PUBLIC_SENTRY_ENVIRONMENT` |       No | `production`                | Sentry environment label                                     |
 | `PUBLIC_SENTRY_RELEASE`     |       No | unset                       | Optional Sentry release label                                |
 | `PUBLIC_ENABLE_WORKFLOWS`   |       No | `true`                      | Workflow UI feature flag                                     |
 | `PUBLIC_ENABLE_SCHEDULES`   |       No | `true`                      | Schedule UI feature flag                                     |
-| `PUBLIC_ENABLE_ANALYTICS`   |       No | `false`                     | Analytics feature flag                                       |
-| `PUBLIC_ENABLE_QUEUE_PURGE` |       No | `false`                     | Queue purge UI; keep disabled unless the backend supports it |
+| `PUBLIC_ENABLE_ANALYTICS`   |       No | `false`                     | Passed on by `/api/config`; the dashboard does not use it    |
+| `PUBLIC_TURNSTILE_SITE_KEY` |       No | unset                       | Shows the Cloudflare Turnstile challenge at email sign-in    |
 | `TRUST_FORWARDED_HOST`      |       No | `false`                     | `true`: HTTP to HTTPS redirect prefers `X-Forwarded-Host`    |
 | `HOST`                      |       No | `0.0.0.0` in the image      | Node server bind address                                     |
 | `PORT`                      |       No | `4321`                      | Node server port                                             |
 
+`PUBLIC_API_URL` is the address in front of `/api/v1`. It may have a path: `https://example.com/spooled` calls `https://example.com/spooled/api/v1/...`.
+
 When `PUBLIC_WS_URL` is unset, `/api/config` derives it from `PUBLIC_API_URL` (`https` becomes `wss`, `http` becomes `ws`), so a deployment that only sets `PUBLIC_API_URL` never sends session tokens to the hosted WebSocket host. A `PUBLIC_WS_URL` equal to `wss://api.spooled.cloud` is also ignored when `PUBLIC_API_URL` points at another host. With neither variable set, the hosted defaults apply.
+
+To switch the captcha on, set `PUBLIC_TURNSTILE_SITE_KEY` here first and add this dashboard's hostname to the widget in Cloudflare. Then give the backend its `TURNSTILE_SECRET_KEY`: from that moment it refuses `POST /auth/email/start` without a token, on every site that uses it. A browser that cannot load the challenge says so.
 
 These values are returned by `/api/config` and are not secrets. `PUBLIC_SENTRY_DSN` is intentionally public, but server credentials, API keys, and admin keys must never be placed in `PUBLIC_*` variables. The browser bootstrap loads this endpoint before using API/WebSocket URLs.
 
@@ -111,11 +115,11 @@ kubectl apply -k k8s/overlays/production
 The development overlay sets `PUBLIC_API_URL=http://localhost:3000` and `PUBLIC_WS_URL=ws://localhost:3000`. `GET /api/config` hands these URLs to the browser, which calls the API and opens the WebSocket itself, so in-cluster names such as `*.svc.cluster.local` would not resolve there. Reach the dev backend and dashboard with port-forwards, then open `http://localhost:4321`:
 
 ```bash
-kubectl -n spooled-backend-dev port-forward svc/spooled-backend-dev 3000:3000
+kubectl -n spooled-dev port-forward svc/dev-spooled-backend 3000:80
 kubectl -n spooled-dashboard-dev port-forward svc/spooled-dashboard-dev 4321:80
 ```
 
-Behind an ingress, set `PUBLIC_API_URL` and `PUBLIC_WS_URL` to the public API URLs instead.
+The development overlay has no Ingress. Behind one of your own, set `PUBLIC_API_URL` and `PUBLIC_WS_URL` to the public API URLs instead.
 
 The production overlay currently configures:
 
@@ -144,10 +148,10 @@ The Deployment optionally reads `spooled-dashboard-secrets`. If Sentry is enable
 ```bash
 npm ci
 npm run build
-HOST=0.0.0.0 PORT=4321 NODE_ENV=production node ./dist/server/entry.mjs
+HOST=0.0.0.0 PORT=4321 NODE_ENV=production node ./scripts/serve.mjs
 ```
 
-Use a process supervisor and reverse proxy in production.
+Use a process supervisor and reverse proxy in production. `scripts/serve.mjs` stops the server on `SIGTERM` after it has finished the open answers; the container starts it the same way.
 
 ## Reverse proxy
 
@@ -168,7 +172,7 @@ dashboard.example.com {
 }
 ```
 
-See [Security Configuration](SECURITY.md) before setting CSP or framing policy; allowed API, WebSocket, and Sentry origins must match the deployment.
+The dashboard sends its own `Content-Security-Policy`, made from the variables above. A proxy that adds scripts to the pages (an analytics beacon, for example) is refused by it: see [Security Configuration](SECURITY.md).
 
 ## Health checks
 

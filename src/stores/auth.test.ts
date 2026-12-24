@@ -23,7 +23,6 @@ describe('useAuthStore', () => {
     // Reset store state before each test
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
       expiresAt: null,
       user: null,
       organizations: [],
@@ -38,7 +37,6 @@ describe('useAuthStore', () => {
     it('should have correct initial state', () => {
       const state = useAuthStore.getState();
       expect(state.accessToken).toBeNull();
-      expect(state.refreshToken).toBeNull();
       expect(state.user).toBeNull();
       expect(state.currentOrganization).toBeNull();
       expect(state.isAuthenticated).toBe(false);
@@ -59,7 +57,6 @@ describe('useAuthStore', () => {
 
       const state = useAuthStore.getState();
       expect(state.accessToken).toBe('access-123');
-      expect(state.refreshToken).toBe('refresh-456');
       expect(state.isAuthenticated).toBe(true);
       expect(state.expiresAt).toBeDefined();
       expect(state.currentOrganization).not.toBeNull();
@@ -171,53 +168,9 @@ describe('useAuthStore', () => {
       // Verify it's cleared
       const state = useAuthStore.getState();
       expect(state.accessToken).toBeNull();
-      expect(state.refreshToken).toBeNull();
       expect(state.user).toBeNull();
       expect(state.currentOrganization).toBeNull();
       expect(state.isAuthenticated).toBe(false);
-    });
-  });
-
-  describe('switchOrganization', () => {
-    it('should switch to organization from list', async () => {
-      const mockOrg = {
-        id: 'org-1',
-        name: 'Test Organization',
-        slug: 'test-org',
-        plan_tier: 'professional',
-        settings: {},
-        created_at: '2024-01-01T00:00:00Z',
-        updated_at: '2024-01-01T00:00:00Z',
-      };
-
-      // Set organizations list
-      useAuthStore.setState({ organizations: [mockOrg] });
-
-      // Switch to org
-      await useAuthStore.getState().switchOrganization('org-1');
-
-      expect(useAuthStore.getState().currentOrganization).toEqual(mockOrg);
-    });
-
-    it('should not change if organization not found', async () => {
-      useAuthStore.setState({ organizations: [], currentOrganization: null });
-
-      await useAuthStore.getState().switchOrganization('non-existent');
-
-      expect(useAuthStore.getState().currentOrganization).toBeNull();
-    });
-  });
-
-  describe('refreshTokens', () => {
-    it('should clear auth if no refresh token', async () => {
-      useAuthStore.setState({
-        refreshToken: null,
-        isAuthenticated: true,
-      });
-
-      await useAuthStore.getState().refreshTokens();
-
-      expect(useAuthStore.getState().isAuthenticated).toBe(false);
     });
   });
 
@@ -233,6 +186,21 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isAuthenticated).toBe(false);
       expect(useAuthStore.getState().accessToken).toBeNull();
       expect(mockLocation.href).toBe('/');
+    });
+
+    it('signs out here even when the server never answers', async () => {
+      server.use(http.post(`${API_BASE}/api/v1/auth/logout`, () => new Promise<never>(() => {})));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        useAuthStore.setState({ accessToken: 'test-token', isAuthenticated: true });
+        void useAuthStore.getState().logout();
+        await vi.advanceTimersByTimeAsync(5_100);
+        vi.useRealTimers();
+        await waitFor(() => expect(useAuthStore.getState().accessToken).toBeNull());
+        expect(mockLocation.href).toBe('/');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

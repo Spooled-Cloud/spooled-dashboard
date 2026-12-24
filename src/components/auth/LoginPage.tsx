@@ -1,14 +1,27 @@
-import { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { AlertCircle, Loader2, Key, Mail } from 'lucide-react';
+import { AlertCircle, Loader2 } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth';
 import { consumeReturnPath } from '@/stores/return-path';
 import { apiClient } from '@/lib/api/client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
+import { getRuntimeConfig } from '@/lib/config/runtime';
+import {
+  CAPTCHA_PENDING,
+  emailStartBody,
+  emailStartErrorMessage,
+  turnstileBlocksSend,
+  type TurnstileHandle,
+  type TurnstileState,
+} from '@/lib/turnstile';
 import type { EmailLoginStartResponse, LoginResponse } from '@/lib/types';
+import { AuthFrame } from './AuthFrame';
+import { TurnstileWidget } from './TurnstileWidget';
+
+/** Digits of a sign-in code (backend: exactly this many). */
+const CODE_LENGTH = 6;
 
 /** POST /auth/email/verify is a tagged union: login tokens or a signup token. */
 export function loginTokensFromEmailVerify(response: {
@@ -45,7 +58,12 @@ export function LoginPage() {
   const [emailStep, setEmailStep] = useState<'start' | 'verify'>('start');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const { setAuth } = useAuthStore();
+  const turnstileSiteKey = getRuntimeConfig().turnstileSiteKey;
+  const captcha = useRef<TurnstileHandle | null>(null);
+  const [captchaState, setCaptchaState] = useState<TurnstileState | null>(null);
+  const captchaOpen = Boolean(turnstileSiteKey) && turnstileBlocksSend(captchaState);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +73,7 @@ export function LoginPage() {
     try {
       const response = await apiClient.post<LoginResponse>(
         API_ENDPOINTS.AUTH.LOGIN,
-        { api_key: apiKey },
+        { api_key: apiKey.trim() },
         { skipAuth: true }
       );
 
@@ -64,7 +82,7 @@ export function LoginPage() {
       await setAuth(response);
 
       // Return to the page the user was sent away from (same-origin paths only).
-      const redirectPath = consumeReturnPath();
+      const redirectPath = consumeReturnPath(useAuthStore.getState().currentOrganization?.id);
       window.location.href = redirectPath || '/dashboard';
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed. Please check your API key.');
@@ -73,27 +91,50 @@ export function LoginPage() {
     }
   };
 
-  const handleEmailStart = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /** Mail a code to the address. False when none was sent; the reason is on screen then. */
+  const sendCode = async (): Promise<boolean> => {
     setError('');
+    setNotice('');
+    if (captchaOpen) {
+      setError(CAPTCHA_PENDING);
+      return false;
+    }
     setIsLoading(true);
+    const challenge = captcha.current;
+    const challengeState = challenge?.state() ?? null;
     try {
       await apiClient.post<EmailLoginStartResponse>(
         API_ENDPOINTS.AUTH.EMAIL_START,
-        { email },
+        emailStartBody(email, challenge?.takeToken() ?? null),
         { skipAuth: true }
       );
-      setEmailStep('verify');
+      return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start email login.');
+      setError(emailStartErrorMessage(err, challengeState));
+      return false;
     } finally {
+      // A token works once, whatever the answer was.
+      challenge?.reset();
       setIsLoading(false);
+    }
+  };
+
+  const handleEmailStart = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (await sendCode()) setEmailStep('verify');
+  };
+
+  const handleResend = async () => {
+    if (await sendCode()) {
+      setCode('');
+      setNotice('We sent a new code.');
     }
   };
 
   const handleEmailVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setNotice('');
     setIsLoading(true);
     try {
       const response = await apiClient.post<{
@@ -123,7 +164,7 @@ export function LoginPage() {
       }
 
       await setAuth(login);
-      const redirectPath = consumeReturnPath();
+      const redirectPath = consumeReturnPath(useAuthStore.getState().currentOrganization?.id);
       window.location.href = redirectPath || '/dashboard';
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid email or code.');
@@ -133,203 +174,213 @@ export function LoginPage() {
   };
 
   return (
-    <div className="to-muted/30 flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-background p-6">
-      <main id="main-content" tabIndex={-1} className="w-full max-w-md space-y-8">
-        {/* Logo and Title */}
-        <div className="text-center">
-          <div className="mx-auto mb-6">
-            <img src="/logo-horizontal.svg" alt="Spooled Cloud" className="mx-auto h-16" />
+    <AuthFrame
+      title={mode === 'api_key' ? 'Sign In' : 'Recover Access'}
+      subtitle={
+        mode === 'api_key'
+          ? 'Enter the API key of your organization.'
+          : 'Get a one-time code by email and sign in with it.'
+      }
+    >
+      {mode === 'api_key' ? (
+        <form onSubmit={handleLogin} className="stack-y-4">
+          {error && (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          <div>
+            <label htmlFor="apiKey" className="text-sm font-medium">
+              API Key
+            </label>
+            <Input
+              id="apiKey"
+              type="password"
+              placeholder="sp_live_..."
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              required
+              disabled={isLoading}
+              className="mt-1 font-mono"
+              autoComplete="current-password"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Your API key starts with sp_live_ or sp_test_
+            </p>
           </div>
-          <h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-          <p className="mt-2 text-muted-foreground">Job Queue Management System</p>
-        </div>
 
-        {/* Login Card */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              {mode === 'api_key' ? <Key className="h-5 w-5" /> : <Mail className="h-5 w-5" />}
-              {mode === 'api_key' ? 'Sign In' : 'Recover Access'}
-            </CardTitle>
-            <CardDescription>
-              {mode === 'api_key'
-                ? 'Enter your API key to access the dashboard'
-                : 'Request a one-time code to sign in via email'}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {mode === 'api_key' ? (
-              <form onSubmit={handleLogin} className="space-y-4">
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertCircle className="h-4 w-4" />
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-
-                <div>
-                  <label htmlFor="apiKey" className="text-sm font-medium">
-                    API Key
-                  </label>
-                  <Input
-                    id="apiKey"
-                    type="password"
-                    placeholder="sp_live_..."
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    required
-                    disabled={isLoading}
-                    className="mt-1 font-mono"
-                    autoComplete="current-password"
-                  />
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Your API key starts with sp_live_ or sp_test_
-                  </p>
-                </div>
-
-                <Button type="submit" className="w-full" disabled={isLoading || !apiKey}>
-                  {isLoading ? (
-                    <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Signing in...
-                    </>
-                  ) : (
-                    'Sign In'
-                  )}
-                </Button>
-
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('email');
-                      setEmailStep('start');
-                      setEmail('');
-                      setCode('');
-                      setError('');
-                    }}
-                    className="text-sm text-muted-foreground hover:text-foreground"
-                  >
-                    Forgot password?
-                  </button>
-
-                  <a
-                    href="/onboarding"
-                    className="text-sm text-muted-foreground hover:text-foreground"
-                  >
-                    Need to create an organization?
-                  </a>
-                </div>
-              </form>
+          <Button type="submit" className="w-full" disabled={isLoading || !apiKey}>
+            {isLoading ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Signing in...
+              </>
             ) : (
-              <form
-                onSubmit={emailStep === 'start' ? handleEmailStart : handleEmailVerify}
-                className="space-y-4"
-              >
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertCircle className="h-4 w-4" />
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-
-                <div>
-                  <label htmlFor="email" className="text-sm font-medium">
-                    Email
-                  </label>
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="you@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    disabled={isLoading || emailStep === 'verify'}
-                    className="mt-1"
-                    autoComplete="email"
-                  />
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    We’ll send a 6-digit code to this email (always returns success to prevent
-                    enumeration).
-                  </p>
-                </div>
-
-                {emailStep === 'verify' ? (
-                  <div>
-                    <label htmlFor="code" className="text-sm font-medium">
-                      Code
-                    </label>
-                    <Input
-                      id="code"
-                      inputMode="numeric"
-                      placeholder="123456"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      required
-                      disabled={isLoading}
-                      className="mt-1 font-mono tracking-widest"
-                    />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Codes expire in ~15 minutes.
-                    </p>
-                  </div>
-                ) : null}
-
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={isLoading || !email || (emailStep === 'verify' && code.length < 4)}
-                >
-                  {isLoading ? (
-                    <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      {emailStep === 'start' ? 'Sending code...' : 'Verifying...'}
-                    </>
-                  ) : emailStep === 'start' ? (
-                    'Send code'
-                  ) : (
-                    'Verify & sign in'
-                  )}
-                </Button>
-
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('api_key');
-                      setError('');
-                    }}
-                    className="text-sm text-muted-foreground hover:text-foreground"
-                  >
-                    Back to API key login
-                  </button>
-
-                  {emailStep === 'verify' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmailStep('start');
-                        setCode('');
-                        setError('');
-                      }}
-                      className="text-sm text-muted-foreground hover:text-foreground"
-                    >
-                      Resend code
-                    </button>
-                  ) : null}
-                </div>
-              </form>
+              'Sign In'
             )}
-          </CardContent>
-        </Card>
+          </Button>
 
-        {/* Features */}
-        <div className="text-center text-sm text-muted-foreground">
-          <p>
-            Real-time job monitoring • Queue management • Worker oversight • Workflow orchestration
-          </p>
-        </div>
-      </main>
-    </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('email');
+                setEmailStep('start');
+                setEmail('');
+                setCode('');
+                setError('');
+              }}
+              className="text-sm text-muted-foreground hover:text-foreground"
+            >
+              Lost your API key?
+            </button>
+
+            <a href="/onboarding" className="text-sm text-muted-foreground hover:text-foreground">
+              Need to create an organization?
+            </a>
+          </div>
+        </form>
+      ) : (
+        <form
+          onSubmit={emailStep === 'start' ? handleEmailStart : handleEmailVerify}
+          className="stack-y-4"
+        >
+          {error && (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          <div>
+            <label htmlFor="email" className="text-sm font-medium">
+              Email
+            </label>
+            <Input
+              id="email"
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              disabled={isLoading || emailStep === 'verify'}
+              className="mt-1"
+              autoComplete="email"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              We’ll send a 6-digit code to this address. It opens the organization that has
+              confirmed it as its billing email.
+            </p>
+          </div>
+
+          {emailStep === 'start' && turnstileSiteKey ? (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              handleRef={captcha}
+              onChange={setCaptchaState}
+            />
+          ) : null}
+
+          {emailStep === 'verify' ? (
+            <div>
+              <label htmlFor="code" className="text-sm font-medium">
+                Code
+              </label>
+              <Input
+                id="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                value={code}
+                // Pasted codes come with spaces or a hyphen; a maxLength would cut them.
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH))}
+                required
+                disabled={isLoading}
+                className="mt-1 font-mono tracking-widest"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">Codes expire after 10 minutes.</p>
+            </div>
+          ) : null}
+
+          {notice && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {notice}
+            </p>
+          )}
+
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={
+              isLoading ||
+              !email ||
+              (emailStep === 'start' ? captchaOpen : code.length !== CODE_LENGTH)
+            }
+          >
+            {isLoading ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                {emailStep === 'start' ? 'Sending code...' : 'Verifying...'}
+              </>
+            ) : emailStep === 'start' ? (
+              'Send code'
+            ) : (
+              'Verify & sign in'
+            )}
+          </Button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('api_key');
+                setError('');
+                setNotice('');
+              }}
+              className="text-sm text-muted-foreground hover:text-foreground"
+            >
+              Back to API key login
+            </button>
+
+            {emailStep === 'verify' ? (
+              <div className="flex gap-4">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setEmailStep('start');
+                    setCode('');
+                    setError('');
+                    setNotice('');
+                  }}
+                  className="text-sm text-muted-foreground hover:text-foreground"
+                >
+                  Change email
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading || captchaOpen}
+                  onClick={handleResend}
+                  className="text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
+                >
+                  Resend code
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          {/* A new code needs a new challenge. */}
+          {emailStep === 'verify' && turnstileSiteKey ? (
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              handleRef={captcha}
+              onChange={setCaptchaState}
+            />
+          ) : null}
+        </form>
+      )}
+    </AuthFrame>
   );
 }

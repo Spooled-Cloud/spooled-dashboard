@@ -1,4 +1,4 @@
-import { Menu, User, LogOut, Settings, Building2 } from 'lucide-react';
+import { Menu, User, LogOut, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -11,6 +11,7 @@ import {
 import { ConnectionStatus } from '@/components/realtime/ConnectionStatus';
 import { useAuthStore } from '@/stores/auth';
 import { useShellStore } from '@/stores/shell';
+import { CommandPalette } from './CommandPalette';
 
 export function Header() {
   const { logout, currentOrganization, user } = useAuthStore();
@@ -24,7 +25,7 @@ export function Header() {
   const orgId = user?.organization_id;
 
   return (
-    <header className="safe-area-x flex h-14 shrink-0 items-center gap-3 border-b border-lane-border bg-card px-3 sm:px-4 lg:h-16 lg:px-6">
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-lane-border bg-card px-3 safe-area-x sm:px-4 lg:h-16 lg:px-6">
       {/* Mobile menu */}
       <Button
         variant="ghost"
@@ -38,19 +39,18 @@ export function Header() {
 
       {/* Org identity */}
       <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-        <div className="bg-muted/50 hidden h-8 w-8 shrink-0 items-center justify-center rounded-sm border border-lane-border sm:flex">
-          <Building2 className="h-4 w-4 text-muted-foreground" />
-        </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium leading-tight">{orgName}</p>
+          <p className="truncate text-sm leading-tight font-semibold">{orgName}</p>
           {orgId && (
-            <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">{orgId}</p>
+            <p className="truncate font-mono text-xs text-muted-foreground tabular-nums">{orgId}</p>
           )}
         </div>
       </div>
 
+      <CommandPalette />
+
       {/* Realtime status slot */}
-      <div className="bg-background/80 flex shrink-0 items-center rounded-sm border border-lane-border px-2 py-1.5 sm:px-3">
+      <div className="flex shrink-0 items-center px-2">
         <ConnectionStatus />
       </div>
 
@@ -63,10 +63,10 @@ export function Header() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
           <DropdownMenuLabel>
-            <div className="flex flex-col space-y-1">
+            <div className="stack-y-1 flex flex-col">
               <p className="text-sm font-medium">{orgName}</p>
               {orgId && (
-                <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">
+                <p className="truncate font-mono text-xs text-muted-foreground tabular-nums">
                   {orgId}
                 </p>
               )}

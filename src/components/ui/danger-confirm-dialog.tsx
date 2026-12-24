@@ -87,7 +87,7 @@ export function DangerConfirmDialog({
       <AlertDialogContent className="max-w-md" onCloseAutoFocus={restoreFocus}>
         <AlertDialogHeader>
           <div
-            className="bg-destructive/10 mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full"
+            className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full"
             aria-hidden="true"
           >
             <AlertTriangle className="h-6 w-6 text-destructive" />
@@ -97,8 +97,8 @@ export function DangerConfirmDialog({
         </AlertDialogHeader>
 
         {warnings && warnings.length > 0 && (
-          <div className="border-destructive/20 bg-destructive/5 rounded-lg border p-3">
-            <ul className="space-y-1 text-sm text-destructive">
+          <div className="rounded-lg border p-3">
+            <ul className="stack-y-1 text-sm text-destructive">
               {warnings.map((warning, index) => (
                 <li key={index} className="flex items-start gap-2">
                   <span className="mt-0.5 text-xs" aria-hidden="true">
@@ -112,7 +112,7 @@ export function DangerConfirmDialog({
         )}
 
         {confirmText && (
-          <div className="space-y-2">
+          <div className="stack-y-2">
             <Label htmlFor="confirm-input" className="text-sm text-muted-foreground">
               Type <span className="font-mono font-semibold text-foreground">{confirmText}</span> to
               confirm

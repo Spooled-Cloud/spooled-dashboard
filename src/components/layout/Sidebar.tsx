@@ -1,55 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';
-import {
-  LayoutDashboard,
-  Briefcase,
-  Layers,
-  Server,
-  GitBranch,
-  Clock,
-  Key,
-  Webhook,
-  Building,
-  User,
-  ChevronLeft,
-  ChevronRight,
-  AlertTriangle,
-  Settings,
-  CreditCard,
-} from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { ChevronLeft, ChevronRight, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { useShellStore } from '@/stores/shell';
 import { useRuntimeFeatures } from '@/lib/hooks/use-runtime-features';
-
-interface NavItemConfig {
-  label: string;
-  href: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  badge?: number;
-  featureFlag?: 'workflows' | 'schedules';
-}
+import { enabledNavigation, settingsNavigation, type NavItemConfig } from './navigation';
 
 const SIDEBAR_COLLAPSED_KEY = 'spooled_sidebar_collapsed';
-
-const baseNavigationConfig: NavItemConfig[] = [
-  { label: 'Dashboard', href: '/dashboard', Icon: LayoutDashboard },
-  { label: 'Jobs', href: '/jobs', Icon: Briefcase },
-  { label: 'Dead Letter Queue', href: '/jobs/dlq', Icon: AlertTriangle },
-  { label: 'Queues', href: '/queues', Icon: Layers },
-  { label: 'Workers', href: '/workers', Icon: Server },
-  { label: 'Workflows', href: '/workflows', Icon: GitBranch, featureFlag: 'workflows' },
-  { label: 'Schedules', href: '/schedules', Icon: Clock, featureFlag: 'schedules' },
-];
-
-const settingsNavigationConfig: NavItemConfig[] = [
-  { label: 'API Keys', href: '/settings/api-keys', Icon: Key },
-  { label: 'Webhooks', href: '/settings/webhooks', Icon: Webhook },
-  { label: 'Organization', href: '/settings/organization', Icon: Building },
-  { label: 'Billing', href: '/settings/billing', Icon: CreditCard },
-  { label: 'Session', href: '/settings/profile', Icon: User },
-];
 
 function isNavItemActive(currentPath: string, navHref: string): boolean {
   if (currentPath === navHref) return true;
@@ -94,21 +53,27 @@ function NavLink({ item, isActive, collapsed, onNavigate }: NavLinkProps) {
     <a
       href={item.href}
       onClick={onNavigate}
+      aria-current={isActive ? 'page' : undefined}
+      aria-label={collapsed ? item.label : undefined}
       className={cn(
-        'flex items-center rounded-sm border-l-[3px] text-sm font-medium transition-colors motion-reduce:transition-none',
-        'min-h-[44px]',
+        'relative flex items-center rounded-md text-sm font-medium transition-colors motion-reduce:transition-none',
+        // Fingers need 44 px; a mouse does not.
+        'min-h-[44px] focus-visible:ring-2 focus-visible:ring-thread focus-visible:outline-hidden lg:min-h-9',
         isActive
-          ? 'spool-rail bg-accent/60 border-l-spool-accent text-accent-foreground'
-          : 'hover:bg-muted/80 border-l-transparent text-muted-foreground hover:text-foreground',
-        collapsed ? 'justify-center px-2' : 'gap-3 px-3 py-2.5'
+          ? 'bg-sidebar-active text-white'
+          : 'text-sidebar-text hover:bg-sidebar-active/50 hover:text-white',
+        collapsed ? 'justify-center px-2' : 'gap-3 px-3 py-1.5'
       )}
     >
-      <item.Icon className="h-5 w-5 flex-shrink-0" />
+      {isActive && <span className="menu-bead" aria-hidden="true" />}
+      <item.Icon
+        className={cn('h-[18px] w-[18px] shrink-0', isActive ? 'text-thread' : 'opacity-80')}
+      />
       {!collapsed && (
         <>
           <span className="flex-1 truncate">{item.label}</span>
           {item.badge !== undefined && item.badge > 0 && (
-            <span className="bg-primary/10 flex h-5 min-w-[20px] items-center justify-center rounded-sm px-1.5 text-xs font-medium tabular-nums">
+            <span className="flex h-5 min-w-[20px] items-center justify-center rounded-sm px-1.5 text-xs font-medium tabular-nums">
               {item.badge}
             </span>
           )}
@@ -143,8 +108,8 @@ interface SidebarNavProps {
 
 function SidebarNav({ collapsed, currentPath, navigation, onNavigate }: SidebarNavProps) {
   return (
-    <nav className="scrollbar-thin flex-1 overflow-y-auto p-3">
-      <div className="space-y-0.5">
+    <nav className="menu-thread relative flex-1 scrollbar-thin overflow-y-auto p-3">
+      <div className="stack-y-0.5">
         {navigation.map((item) => (
           <NavLink
             key={item.href}
@@ -156,12 +121,12 @@ function SidebarNav({ collapsed, currentPath, navigation, onNavigate }: SidebarN
         ))}
       </div>
 
-      <div className="mt-6 space-y-0.5">
+      <div className="stack-y-0.5 mt-6">
         {collapsed ? (
           <Tooltip delayDuration={100}>
             <TooltipTrigger asChild>
               <div className="flex justify-center py-2">
-                <Settings className="h-4 w-4 text-muted-foreground" />
+                <Settings className="h-4 w-4 text-sidebar-text" />
               </div>
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8}>
@@ -169,14 +134,9 @@ function SidebarNav({ collapsed, currentPath, navigation, onNavigate }: SidebarN
             </TooltipContent>
           </Tooltip>
         ) : (
-          <div className="px-3 py-2">
-            <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              <Settings className="h-3.5 w-3.5" />
-              Settings
-            </h3>
-          </div>
+          <h3 className="px-3 pb-2 text-xs font-medium text-sidebar-text/75">Settings</h3>
         )}
-        {settingsNavigationConfig.map((item) => (
+        {settingsNavigation.map((item) => (
           <NavLink
             key={item.href}
             item={item}
@@ -192,7 +152,7 @@ function SidebarNav({ collapsed, currentPath, navigation, onNavigate }: SidebarN
 
 function SidebarBrand({ collapsed }: { collapsed: boolean }) {
   return (
-    <div className="flex h-14 shrink-0 items-center border-b border-lane-border px-4 lg:h-16">
+    <div className="flex h-14 shrink-0 items-center px-4 lg:h-16">
       <a
         href="/dashboard"
         className={cn(
@@ -205,12 +165,12 @@ function SidebarBrand({ collapsed }: { collapsed: boolean }) {
           alt="Spooled Logo"
           className={cn(
             'transition-all motion-reduce:transition-none',
-            collapsed ? 'h-9 w-9' : 'h-10 w-10'
+            collapsed ? 'h-8 w-8' : 'h-9 w-9'
           )}
         />
         <span
           className={cn(
-            'overflow-hidden whitespace-nowrap text-lg font-semibold tracking-tight transition-all motion-reduce:transition-none',
+            'overflow-hidden text-lg font-semibold tracking-tight whitespace-nowrap text-white transition-all motion-reduce:transition-none',
             collapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
           )}
         >
@@ -229,11 +189,17 @@ function SidebarCollapseToggle({
   onToggle: () => void;
 }) {
   return (
-    <div className="hidden shrink-0 border-t border-lane-border p-3 lg:block">
+    <div className="hidden shrink-0 border-t border-sidebar-border p-3 lg:block">
       {collapsed ? (
         <Tooltip delayDuration={100}>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" onClick={onToggle} className="h-10 w-full">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onToggle}
+              aria-label="Expand sidebar"
+              className="w-full text-sidebar-text hover:bg-sidebar-active hover:text-white"
+            >
               <ChevronRight className="h-4 w-4" />
             </Button>
           </TooltipTrigger>
@@ -242,7 +208,12 @@ function SidebarCollapseToggle({
           </TooltipContent>
         </Tooltip>
       ) : (
-        <Button variant="ghost" size="sm" onClick={onToggle} className="h-10 w-full justify-start">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onToggle}
+          className="w-full justify-start text-sidebar-text hover:bg-sidebar-active hover:text-white"
+        >
           <ChevronLeft className="mr-2 h-4 w-4" />
           <span>Collapse</span>
         </Button>
@@ -251,28 +222,15 @@ function SidebarCollapseToggle({
   );
 }
 
-function useFilteredNavigation(features: { enableWorkflows: boolean; enableSchedules: boolean }) {
-  return useMemo(
-    () =>
-      baseNavigationConfig.filter((item) => {
-        if (item.featureFlag === 'workflows') return features.enableWorkflows;
-        if (item.featureFlag === 'schedules') return features.enableSchedules;
-        return true;
-      }),
-    [features.enableWorkflows, features.enableSchedules]
-  );
-}
-
-export function Sidebar() {
+/** `path` comes from the server, so the menu is there with the first paint of a page. */
+export function Sidebar({ path }: { path?: string }) {
   const [collapsed, setCollapsed] = useState(false);
-  const [currentPath, setCurrentPath] = useState('');
-  const [mounted, setMounted] = useState(false);
+  const [currentPath, setCurrentPath] = useState(path ?? '');
   const { mobileNavOpen, setMobileNavOpen } = useShellStore();
   const features = useRuntimeFeatures();
-  const navigation = useFilteredNavigation(features);
+  const navigation = enabledNavigation(features);
 
   useEffect(() => {
-    setMounted(true);
     setCurrentPath(window.location.pathname);
     setCollapsed(loadCollapsedState());
   }, []);
@@ -285,31 +243,13 @@ export function Sidebar() {
 
   const closeMobileNav = () => setMobileNavOpen(false);
 
-  if (!mounted) {
-    return (
-      <>
-        <aside className="relative hidden w-64 shrink-0 flex-col border-r border-lane-border bg-card lg:flex">
-          <div className="flex h-16 items-center border-b px-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-sm bg-muted" />
-              <div className="h-5 w-20 rounded-sm bg-muted" />
-            </div>
-          </div>
-        </aside>
-        <div className="flex h-14 shrink-0 items-center border-b bg-card px-4 lg:hidden">
-          <div className="h-8 w-8 rounded-sm bg-muted" />
-        </div>
-      </>
-    );
-  }
-
   return (
     <TooltipProvider>
       {/* Desktop sidebar */}
       <aside
         className={cn(
-          'relative hidden shrink-0 flex-col border-r border-lane-border bg-card transition-[width] duration-300 ease-in-out motion-reduce:transition-none lg:flex',
-          collapsed ? 'w-[68px]' : 'w-64'
+          'relative hidden shrink-0 flex-col bg-sidebar transition-[width] duration-300 ease-in-out motion-reduce:transition-none lg:flex',
+          collapsed ? 'w-[68px]' : 'w-60'
         )}
       >
         <SidebarBrand collapsed={collapsed} />
@@ -319,7 +259,10 @@ export function Sidebar() {
 
       {/* Mobile drawer */}
       <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-        <SheetContent side="left" className="flex w-[min(18rem,88vw)] flex-col p-0">
+        <SheetContent
+          side="left"
+          className="flex w-[min(18rem,88vw)] flex-col border-0 bg-sidebar p-0 text-white"
+        >
           <SheetTitle className="sr-only">Navigation menu</SheetTitle>
           <SheetDescription className="sr-only">
             Links to the dashboard, jobs, queues, workers and settings pages.

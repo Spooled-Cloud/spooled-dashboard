@@ -7,11 +7,11 @@ This document describes the dashboard's current client-side security model and d
 The dashboard exchanges an API key or email verification code for JWTs.
 
 - The short-lived access token and its expiry are persisted by Zustand in `localStorage` under `auth-storage` so a page reload keeps the session.
-- The refresh token is memory-only and is deliberately excluded from persisted state.
+- The refresh token of the login response is dropped. It must not be kept in browser storage, and memory does not survive the page load that follows a login.
 - Authenticated API requests include `Authorization: Bearer <access-token>` and, when available, `X-Organization-ID`.
-- A `401` triggers a shared single-flight refresh attempt while the in-memory refresh token is available (concurrent failures do not stampede refresh).
-- Failed refresh, explicit logout, or detected expiry clears local auth state and redirects to the login page.
-- Logout sends the refresh token to the backend for revocation before clearing local state.
+- All tabs share the stored session. A tab writes to it only while the stored token is its own; only a sign-in replaces a session another tab stored.
+- A `401` makes the tab take over a newer session of the same organization from another tab, and send the request again. Without one, the tab clears its auth state and redirects to the login page. Explicit logout and detected expiry do the same.
+- Logout asks the backend to end the login session (its refresh token included), waits at most five seconds for it, and clears local state in any case.
 
 Because an access token is stored in `localStorage`, preventing script injection is critical. Do not describe the access token as memory-only.
 
@@ -44,11 +44,23 @@ The Astro Node standalone server applies security headers via `src/middleware.ts
 - `Permissions-Policy` (camera/microphone/geolocation/payment/usb disabled)
 - `Cross-Origin-Opener-Policy: same-origin`
 - `Strict-Transport-Security` (when not already set by the edge)
-- `Content-Security-Policy-Report-Only` (report-only while Astro/React still need `'unsafe-inline'`)
+- `Content-Security-Policy` (see below)
 
 `public/_headers` only applies to Cloudflare Pages static hosting and is **not** the production path for this Node+Tunnel deployment. Prefer verifying live response headers on `https://dashboard.spooled.cloud`.
 
-You may still set headers at the edge or reverse proxy. Start with report-only CSP and validate production traffic before enforcing; `connect-src` must include the configured API, WebSocket, and Sentry endpoints.
+### Content security policy
+
+The server makes the policy for each page from the runtime configuration:
+
+- `script-src`: the dashboard's own files and, by their hash, the inline scripts Astro writes into the page. No `'unsafe-inline'` and no `'unsafe-eval'`.
+- `connect-src`: the dashboard, `PUBLIC_API_URL`, the WebSocket address and, when it is set, the host of `PUBLIC_SENTRY_DSN`.
+- `script-src` and `frame-src` also name `https://challenges.cloudflare.com` when `PUBLIC_TURNSTILE_SITE_KEY` is set.
+- `style-src` keeps `'unsafe-inline'`, because the component library sets styles on elements.
+- Fonts are served by the dashboard itself; no page asks a font service.
+
+A script that a proxy or CDN adds to the pages does not run. That includes the Cloudflare Web Analytics beacon and Rocket Loader. To allow one, send a `Content-Security-Policy` of your own from the proxy in place of the dashboard's.
+
+You may set further headers at the edge or reverse proxy.
 
 Example nginx baseline (supplemental):
 
@@ -62,14 +74,6 @@ add_header Strict-Transport-Security "max-age=31536000" always;
 Add `includeSubDomains` only when every current and future subdomain is guaranteed to support HTTPS for the full max-age; an HTTP-only subdomain becomes inaccessible to conforming browsers.
 
 `X-XSS-Protection` is obsolete in modern browsers and is intentionally omitted. Choose framing policy explicitly: `Content-Security-Policy: frame-ancestors 'none'` is stricter than `X-Frame-Options: SAMEORIGIN`; do not set a permissive framing policy by habit.
-
-A deployment-specific CSP might begin as:
-
-```nginx
-add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://api.spooled.cloud wss://api.spooled.cloud https://*.sentry.io; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
-```
-
-Astro and the current UI use inline scripts/styles, so removing `'unsafe-inline'` requires nonce/hash work in product code. Do not copy the example unchanged when deploying against different origins.
 
 ## Public runtime configuration
 
@@ -100,11 +104,11 @@ containers:
 
 A writable `emptyDir` is mounted at `/tmp`. The base manifests do not currently include a `NetworkPolicy`; add one only after mapping ingress, DNS, and egress needs. Remember that API requests originate in users' browsers, not from the dashboard pod.
 
-The optional `spooled-dashboard-secrets` Secret contains Sentry settings, but the current Sentry implementation reads build-time `import.meta.env`; injecting these values only at container runtime does not configure the browser bundle. Prefer an external secret controller for actual secrets and never commit a populated `k8s/base/secrets.yaml`, but remember that a browser Sentry DSN is public configuration rather than a server credential.
+The optional `spooled-dashboard-secrets` Secret can hold the Sentry settings. The server reads them when it starts and passes them to the browser through `/api/config`: a browser DSN is public configuration, not a credential. Prefer an external secret controller for actual secrets and never commit a populated `k8s/base/secrets.yaml`.
 
 ## Sentry
 
-Sentry is disabled unless `PUBLIC_SENTRY_DSN` is present when the browser bundle is built. Runtime-only container or Kubernetes environment changes do not currently reconfigure it. The browser integration enables performance sampling and session replay; the implementation configures replay masking/blocking, but server-side Sentry privacy and retention settings must still be reviewed.
+Sentry is off unless `PUBLIC_SENTRY_DSN` is set for the running server. It reports errors and one page load in ten for performance; there is no session replay. Session tokens, API keys and secrets in addresses are removed from every report before it is sent. The privacy and retention settings of the Sentry project still have to be reviewed.
 
 Before enabling Sentry:
 
@@ -115,7 +119,7 @@ Before enabling Sentry:
 
 ## Dependency and image scanning
 
-CI does not currently run `npm audit`. It does run a Trivy filesystem scan for HIGH and CRITICAL findings, but the scan is informational because the workflow uses `exit-code: 0`.
+CI runs a Trivy scan of the repository and is red when a HIGH or CRITICAL finding has a fix. It does not hold back an image.
 
 For a release gate, run and review:
 

@@ -110,7 +110,7 @@ describe('UsageWidget', () => {
       );
       render(<UsageWidget />);
       expect(await screen.findByText('Jobs Today')).toBeInTheDocument();
-      expect(screen.getByText('1 / 1000')).toBeInTheDocument();
+      expect(screen.getByText('1 / 1,000')).toBeInTheDocument();
       expect(refreshTick).toBeDefined();
 
       await act(async () => {
@@ -125,7 +125,7 @@ describe('UsageWidget', () => {
       expect(screen.queryByText(/could not load usage/i)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument();
       expect(screen.getByText('Jobs Today')).toBeInTheDocument();
-      expect(screen.getByText('1 / 1000')).toBeInTheDocument();
+      expect(screen.getByText('1 / 1,000')).toBeInTheDocument();
     });
   });
 });

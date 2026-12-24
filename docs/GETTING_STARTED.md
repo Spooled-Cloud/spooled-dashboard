@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js 22 LTS, 22.13.0 or newer
+- Node.js 26 LTS (22.23.4 or newer of the 22 line also works)
 - npm
 - Spooled Backend running (see [spooled-backend](https://github.com/spooled-cloud/spooled-backend))
 

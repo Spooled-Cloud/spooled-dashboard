@@ -15,13 +15,7 @@ test.describe('live authenticated smoke', () => {
     test.setTimeout(180_000);
     await login(page);
     await expect(page).toHaveURL(/dashboard|jobs|queues/, { timeout: 30_000 });
-    // Realtime status should appear somewhere in the shell. The indicator is both a labelled
-    // container ("Realtime Live") and a text span ("Live"), so take the first match of either.
-    await expect(
-      page
-        .getByLabel(/realtime/i)
-        .or(page.getByText(/live|connecting|offline/i))
-        .first()
-    ).toBeVisible({ timeout: 15_000 });
+    // "Realtime Offline" is a label too: ask for the state, not for the indicator.
+    await expect(page.getByLabel(/^Realtime Live/).first()).toBeVisible({ timeout: 15_000 });
   });
 });

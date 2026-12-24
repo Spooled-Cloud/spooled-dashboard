@@ -42,7 +42,9 @@ export default defineConfig({
   webServer: isLive
     ? undefined
     : {
-        command: 'npm run preview -- --host 127.0.0.1 --port 4321',
+        // The way the container starts it.
+        command: 'node scripts/serve.mjs',
+        env: { HOST: '127.0.0.1', PORT: '4321', NODE_ENV: 'production' },
         url: 'http://127.0.0.1:4321/api/config',
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,

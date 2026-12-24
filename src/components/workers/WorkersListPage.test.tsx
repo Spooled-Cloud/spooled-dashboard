@@ -86,12 +86,12 @@ describe('WorkersListPage', () => {
       );
     });
 
-    it('should display Queues label', async () => {
+    it('labels the one queue the list carries as the primary one', async () => {
       render(<WorkersListPage />);
 
       await waitFor(
         () => {
-          const queuesLabels = screen.getAllByText('Queues');
+          const queuesLabels = screen.getAllByText('Primary queue');
           expect(queuesLabels.length).toBeGreaterThan(0);
         },
         { timeout: 3000 }
@@ -241,7 +241,7 @@ describe('WorkersListPage', () => {
       expect(screen.getByText('Degraded').nextElementSibling).toHaveTextContent('1');
     });
 
-    it('counts a draining worker on its own card, which home still calls unhealthy', async () => {
+    it('counts a draining worker on its own card', async () => {
       server.use(
         http.get('https://api.spooled.cloud/api/v1/workers', () =>
           HttpResponse.json([

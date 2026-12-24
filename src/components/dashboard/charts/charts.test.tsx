@@ -29,6 +29,8 @@ describe('dashboard charts', () => {
 
   /** jsdom has no layout; report the 320 x 300 box a browser would measure for the container. */
   function mockMeasuredContainer() {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300);
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 320,
       height: 300,
@@ -74,8 +76,8 @@ describe('dashboard charts', () => {
         <WorkerTrendChart
           height={180}
           data={[
-            { timestamp: t - 60_000, active: 1, idle: 0, total: 1 },
-            { timestamp: t, active: 2, idle: 1, total: 3 },
+            { timestamp: t - 60_000, active: 1 },
+            { timestamp: t, active: 2 },
           ]}
         />
         <FailureTrendChart
@@ -88,5 +90,21 @@ describe('dashboard charts', () => {
       </div>
     );
     expect(sizeWarnings(warn)).toEqual([]);
+  });
+
+  it('names the two failure figures for what they count', () => {
+    mockMeasuredContainer();
+    const t = Date.now();
+    render(
+      <FailureTrendChart
+        height={180}
+        data={[
+          { timestamp: t - 60_000, failed: 29, deadletter: 29 },
+          { timestamp: t, failed: 29, deadletter: 29 },
+        ]}
+      />
+    );
+    expect(screen.getByText('Failed (24h)')).toBeInTheDocument();
+    expect(screen.getByText('In dead-letter queue')).toBeInTheDocument();
   });
 });

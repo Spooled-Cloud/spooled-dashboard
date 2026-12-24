@@ -24,6 +24,17 @@ async function readConfig(): Promise<RuntimeConfig> {
   return (await response.json()) as RuntimeConfig;
 }
 
+describe('Turnstile site key', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('is served when it is set and left out when it is blank', async () => {
+    vi.stubEnv('PUBLIC_TURNSTILE_SITE_KEY', '0x4AAA');
+    expect((await readConfig()).turnstileSiteKey).toBe('0x4AAA');
+    vi.stubEnv('PUBLIC_TURNSTILE_SITE_KEY', '');
+    expect(await readConfig()).not.toHaveProperty('turnstileSiteKey');
+  });
+});
+
 describe('resolveWsUrl', () => {
   it('keeps the hosted WebSocket host when neither URL is set', () => {
     expect(resolveWsUrl(undefined, undefined)).toBe(HOSTED_WS);
@@ -37,6 +48,12 @@ describe('resolveWsUrl', () => {
   it('derives the WebSocket URL from a self-hosted API URL', () => {
     expect(resolveWsUrl('https://api.example.com', undefined)).toBe('wss://api.example.com');
     expect(resolveWsUrl('http://localhost:3000', undefined)).toBe('ws://localhost:3000');
+  });
+
+  it('keeps the path of an API behind one', () => {
+    expect(resolveWsUrl('https://example.com/spooled/', undefined)).toBe(
+      'wss://example.com/spooled'
+    );
   });
 
   it('lets an explicit custom PUBLIC_WS_URL win', () => {

@@ -5,20 +5,46 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
-import { APIError } from '@/lib/api/client';
+import { APIError, RequestTimeoutError } from '@/lib/api/client';
 
 const MAX_QUERY_RETRIES = 3;
 
+/** A refused request is repeated this often, when the API says after how long. */
+const MAX_RATE_LIMIT_RETRIES = 2;
+/** A longer wait than this is reported instead: the page should not look busy meanwhile. */
+const MAX_RATE_LIMIT_WAIT_MS = 10_000;
+
+/** The wait the API asks for after a request over the rate limit; plan limits do not pass by waiting. */
+function rateLimitWaitMs(error: unknown): number | undefined {
+  if (!(error instanceof APIError) || !error.isRateLimited() || error.isQuotaExceeded()) {
+    return undefined;
+  }
+  return error.retryAfterMs;
+}
+
 /**
- * Retry transient failures only. A 4xx is a definitive answer (bad id, forbidden,
- * rate limited, expired session); repeating it just delays the error and burns
- * rate limit.
+ * Retry transient failures only. A 4xx is a definitive answer (bad id, forbidden, plan limit,
+ * expired session); repeating it just delays the error. The exception is the rate limit when
+ * the API says how long to wait. A request that ran into the time limit has made the user wait
+ * long enough: it is reported, and the page's own refresh tries again.
  */
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  const wait = rateLimitWaitMs(error);
+  if (wait !== undefined) {
+    return wait <= MAX_RATE_LIMIT_WAIT_MS && failureCount < MAX_RATE_LIMIT_RETRIES;
+  }
   if (error instanceof APIError && error.status >= 400 && error.status < 500) {
     return false;
   }
+  if (error instanceof RequestTimeoutError) return false;
   return failureCount < MAX_QUERY_RETRIES;
+}
+
+/** Exponential backoff, or the wait the API asked for plus a little so that tabs spread out. */
+export function queryRetryDelay(attemptIndex: number, error: unknown): number {
+  const wait = rateLimitWaitMs(error);
+  if (wait !== undefined) return wait + Math.random() * 500;
+  return Math.min(1000 * 2 ** attemptIndex, 30000);
 }
 
 export const queryClient = new QueryClient({
@@ -30,9 +56,9 @@ export const queryClient = new QueryClient({
       // Cache time: 5 minutes
       gcTime: 5 * 60 * 1000,
 
-      // Retry transient failures up to 3 times, never 4xx
+      // Retry transient failures up to 3 times
       retry: shouldRetryQuery,
-      retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
+      retryDelay: queryRetryDelay,
 
       // Refetch on window focus
       refetchOnWindowFocus: true,
@@ -142,6 +168,5 @@ export const queryKeys = {
     all: ['organizations'] as const,
     list: () => [...queryKeys.organizations.all, 'list'] as const,
     detail: (id: string) => [...queryKeys.organizations.all, 'detail', id] as const,
-    members: (id: string) => [...queryKeys.organizations.all, 'members', id] as const,
   },
 } as const;

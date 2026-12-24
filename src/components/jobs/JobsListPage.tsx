@@ -21,6 +21,8 @@ import {
   CopyButton,
 } from '@/components/ui/data-table';
 import { useQuery } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import {
   jobsAPI,
   withExactTotal,
@@ -29,7 +31,7 @@ import {
 } from '@/lib/api/jobs';
 import { queryKeys } from '@/lib/query-client';
 import { formatRelativeTime, formatJobId } from '@/lib/utils/format';
-import { Info, Search, RefreshCw, X } from 'lucide-react';
+import { Info, Plus, Search, RefreshCw, X } from 'lucide-react';
 import { CreateJobDialog } from './CreateJobDialog';
 import { BulkEnqueueDialog } from './BulkEnqueueDialog';
 import { QuickStatusLookup } from './QuickStatusLookup';
@@ -73,6 +75,7 @@ function syncFiltersToUrl(filters: JobFilters) {
 const JOB_TOTAL_STALE_MS = 60_000;
 
 function JobsListContent() {
+  const [createOpen, setCreateOpen] = useState(false);
   const [filters, setFilters] = useState<JobFilters>(initialFilters);
   const [page, setPage] = useState(1);
   const pageSize = 25;
@@ -111,14 +114,22 @@ function JobsListContent() {
 
   const {
     data: pageData,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
     isFetching,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.jobs.list({ ...listParams, page, per_page: pageSize }),
     queryFn: () => jobsAPI.list({ ...listParams, page, per_page: pageSize }),
     refetchInterval: 10000,
+  });
+
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: pageData,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
 
   // `GET /jobs` has no total, so the exact count is its own query: a long staleTime, no
@@ -166,19 +177,22 @@ function JobsListContent() {
     Object.values(filters).some((v) => v) || TEXT_FILTER_KEYS.some((key) => inputs[key] !== '');
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <PageHeader
         title="Jobs"
         description="Manage and monitor all jobs in the system"
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
             <QuickStatusLookup />
             <BulkEnqueueDialog onSuccess={() => refetch()} />
+            {/* The empty state below opens this one: a dialog of its own went away with it. */}
             <CreateJobDialog
+              open={createOpen}
+              onOpenChange={setCreateOpen}
               onSuccess={(jobId) => {
                 refetch();
                 window.location.href = `/jobs/${jobId}`;
@@ -191,9 +205,9 @@ function JobsListContent() {
       {/* Filters */}
       <Card>
         <CardContent className="p-4">
-          <div className="flex flex-wrap gap-3">
-            <div className="relative min-w-[16rem] flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap">
+            <div className="relative col-span-2 sm:min-w-[16rem] sm:flex-1">
+              <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search by job ID prefix, type or queue..."
                 aria-label="Search jobs"
@@ -206,7 +220,7 @@ function JobsListContent() {
 
             <select
               aria-label="Status"
-              className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-10 w-full rounded-md border border-input bg-card px-3 py-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden sm:w-auto"
               value={filters.status || ''}
               onChange={(e) => handleFilterChange('status', e.target.value)}
             >
@@ -223,7 +237,7 @@ function JobsListContent() {
               aria-label="Queue"
               value={inputs.queue}
               onChange={(e) => handleTextChange('queue', e.target.value)}
-              className="w-40"
+              className="sm:w-40"
             />
 
             <Input
@@ -233,7 +247,7 @@ function JobsListContent() {
               maxLength={255}
               value={inputs.job_type}
               onChange={(e) => handleTextChange('job_type', e.target.value)}
-              className="w-40"
+              className="sm:w-40"
             />
 
             <Input
@@ -242,35 +256,39 @@ function JobsListContent() {
               title="Jobs carrying this tag"
               value={inputs.tag}
               onChange={(e) => handleTextChange('tag', e.target.value)}
-              className="w-32"
+              className="sm:w-32"
             />
 
-            <div className="flex items-center gap-2">
-              <label htmlFor="jobs-created-from" className="text-xs text-muted-foreground">
-                Created from
-              </label>
-              <Input
-                id="jobs-created-from"
-                type="date"
-                value={filters.from ?? ''}
-                max={filters.to || undefined}
-                onChange={(e) => handleFilterChange('from', e.target.value)}
-                className="w-40"
-              />
-              <span className="text-xs text-muted-foreground">to</span>
-              <Input
-                type="date"
-                aria-label="Created to"
-                value={filters.to ?? ''}
-                min={filters.from || undefined}
-                onChange={(e) => handleFilterChange('to', e.target.value)}
-                className="w-40"
-              />
+            <div className="col-span-2 grid grid-cols-2 gap-3 sm:flex sm:items-center sm:gap-2">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                <label htmlFor="jobs-created-from" className="text-xs text-muted-foreground">
+                  Created from
+                </label>
+                <Input
+                  id="jobs-created-from"
+                  type="date"
+                  value={filters.from ?? ''}
+                  max={filters.to || undefined}
+                  onChange={(e) => handleFilterChange('from', e.target.value)}
+                  className="sm:w-40"
+                />
+              </div>
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                <span className="text-xs text-muted-foreground">to</span>
+                <Input
+                  type="date"
+                  aria-label="Created to"
+                  value={filters.to ?? ''}
+                  min={filters.from || undefined}
+                  onChange={(e) => handleFilterChange('to', e.target.value)}
+                  className="sm:w-40"
+                />
+              </div>
             </div>
 
             {hasFilters && (
               <Button variant="ghost" size="sm" onClick={clearFilters}>
-                <X className="mr-2 h-4 w-4" />
+                <X className="h-4 w-4" />
                 Clear
               </Button>
             )}
@@ -278,12 +296,14 @@ function JobsListContent() {
         </CardContent>
       </Card>
 
+      <RefreshFailed error={refreshError} />
+
       {/* Jobs Table */}
       <DataTableContainer>
         {isLoading || pastTheEnd ? (
           <DataTableLoading rows={5} columns={7} />
-        ) : error ? (
-          <DataTableError error={error} onRetry={() => refetch()} isRetrying={isFetching} />
+        ) : loadError ? (
+          <DataTableError error={loadError} onRetry={() => refetch()} isRetrying={isFetching} />
         ) : data?.filtersUnsupported ? (
           // The server ignored the search, type or date filter: the rows it sent are not results.
           <div className="p-4">
@@ -302,12 +322,10 @@ function JobsListContent() {
             hasFilters={hasFilters}
             onClearFilters={clearFilters}
             action={
-              <CreateJobDialog
-                onSuccess={(jobId) => {
-                  refetch();
-                  window.location.href = `/jobs/${jobId}`;
-                }}
-              />
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Create Job
+              </Button>
             }
           />
         ) : (
@@ -320,7 +338,7 @@ function JobsListContent() {
                   <DataTableHead>Queue</DataTableHead>
                   <DataTableHead>Status</DataTableHead>
                   <DataTableHead align="center">Priority</DataTableHead>
-                  <DataTableHead align="center">Attempt</DataTableHead>
+                  <DataTableHead align="center">Retries</DataTableHead>
                   <DataTableHead>Created</DataTableHead>
                   <DataTableHead align="right">Actions</DataTableHead>
                 </tr>
@@ -328,7 +346,7 @@ function JobsListContent() {
               <tbody className="divide-y">
                 {data.data.map((job) => (
                   <DataTableRow key={job.id} clickable>
-                    <DataTableCell mono>
+                    <DataTableCell mono className="whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         <a
                           href={`/jobs/${job.id}`}
@@ -340,14 +358,14 @@ function JobsListContent() {
                       </div>
                     </DataTableCell>
                     <DataTableCell>
-                      <span className="font-medium">{job.job_type}</span>
+                      <span className="font-medium">{job.job_type || '—'}</span>
                     </DataTableCell>
                     <DataTableCell>
-                      <Badge variant="outline" className="text-xs">
+                      <Badge variant="outline" className="text-xs whitespace-nowrap">
                         {job.queue}
                       </Badge>
                     </DataTableCell>
-                    <DataTableCell>
+                    <DataTableCell className="whitespace-nowrap">
                       <JobStatusBadge status={job.status} size="sm" />
                     </DataTableCell>
                     <DataTableCell align="center" muted>
@@ -356,7 +374,9 @@ function JobsListContent() {
                     <DataTableCell align="center" muted>
                       {job.attempt}/{job.max_retries}
                     </DataTableCell>
-                    <DataTableCell muted>{formatRelativeTime(job.created_at)}</DataTableCell>
+                    <DataTableCell muted className="whitespace-nowrap">
+                      {formatRelativeTime(job.created_at)}
+                    </DataTableCell>
                     <DataTableCell align="right">
                       <Button variant="ghost" size="sm" asChild>
                         <a href={`/jobs/${job.id}`}>View</a>

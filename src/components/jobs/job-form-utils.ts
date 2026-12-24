@@ -37,3 +37,19 @@ export function localDateTimeToIso(value: string): string | undefined | null {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
+
+/** Backend range for a job priority. */
+export const PRIORITY_MIN = -100;
+export const PRIORITY_MAX = 100;
+
+/**
+ * The priority in a text field, or null for anything the backend refuses. The field keeps what is
+ * typed: turning a lone "-" into 0 at once made "-5" impossible to type.
+ */
+export function parsePriority(value: string): number | null {
+  const n = Number(value);
+  if (value.trim() === '' || !Number.isInteger(n)) return null;
+  return n >= PRIORITY_MIN && n <= PRIORITY_MAX ? n : null;
+}
+
+export const PRIORITY_ERROR = `Priority must be a whole number from ${PRIORITY_MIN} to ${PRIORITY_MAX}`;

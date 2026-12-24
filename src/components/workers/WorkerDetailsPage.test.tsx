@@ -51,4 +51,23 @@ describe('WorkerDetailsPage', () => {
     expect(screen.queryByText(/success rate/i)).not.toBeInTheDocument();
     expect(screen.getByText('Started At')).toBeInTheDocument();
   });
+
+  it('shows metadata of any JSON kind a worker may register', async () => {
+    server.use(
+      http.get('https://api.spooled.cloud/api/v1/workers/:id', () =>
+        HttpResponse.json({
+          ...mockWorkerDetails['worker-1'],
+          metadata: { region: 'eu', labels: { zone: 'a' }, tiers: [1, 2], gpu: true, rack: null },
+        })
+      )
+    );
+    render(<WorkerDetailsPage workerId="worker-1" />);
+
+    expect(await screen.findByText('{"zone":"a"}')).toBeInTheDocument();
+    expect(screen.getByText('eu')).toBeInTheDocument();
+    expect(screen.getByText('[1,2]')).toBeInTheDocument();
+    expect(screen.getByText('true')).toBeInTheDocument();
+    expect(screen.getByText('null')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /deregister/i }).length).toBeGreaterThan(0);
+  });
 });

@@ -148,24 +148,6 @@ describe('apiClient', () => {
       apiClient.setTokenGetter(() => null);
     });
 
-    it('should set org ID getter and include X-Organization-ID header', async () => {
-      apiClient.setOrgIdGetter(() => 'org-456');
-
-      let capturedOrgId: string | null = null;
-      server.use(
-        http.get(`${API_BASE}/api/v1/org-test`, ({ request }) => {
-          capturedOrgId = request.headers.get('X-Organization-ID');
-          return HttpResponse.json({ ok: true });
-        })
-      );
-
-      await apiClient.get('/api/v1/org-test');
-      expect(capturedOrgId).toBe('org-456');
-
-      // Clean up
-      apiClient.setOrgIdGetter(() => null);
-    });
-
     it('should skip auth header when skipAuth is true', async () => {
       apiClient.setTokenGetter(() => 'token');
 
@@ -352,17 +334,18 @@ describe('apiClient', () => {
     });
   });
 
-  describe('token refresh', () => {
-    it('should refresh token on 401 and retry request', async () => {
-      let callCount = 0;
-      const refreshHandler = vi.fn().mockResolvedValue(undefined);
+  describe('session recovery', () => {
+    it('should send the request again with the newer token after a 401', async () => {
+      let token = 'old-token';
+      const recoverSession = vi.fn().mockImplementation(async () => {
+        token = 'new-token';
+      });
 
-      apiClient.setTokenGetter(() => (callCount === 0 ? 'old-token' : 'new-token'));
-      apiClient.setRefreshHandler(refreshHandler);
+      apiClient.setTokenGetter(() => token);
+      apiClient.setSessionRecovery(recoverSession);
 
       server.use(
         http.get(`${API_BASE}/api/v1/protected`, ({ request }) => {
-          callCount++;
           const auth = request.headers.get('Authorization');
           if (auth === 'Bearer old-token') {
             return HttpResponse.json({ code: 'UNAUTHORIZED' }, { status: 401 });
@@ -372,17 +355,17 @@ describe('apiClient', () => {
       );
 
       const result = await apiClient.get('/api/v1/protected');
-      expect(refreshHandler).toHaveBeenCalledOnce();
+      expect(recoverSession).toHaveBeenCalledOnce();
       expect(result).toEqual({ data: 'success' });
 
       // Clean up
       apiClient.setTokenGetter(() => null);
     });
 
-    it('should throw original error if refresh fails', async () => {
-      const refreshHandler = vi.fn().mockRejectedValue(new Error('Refresh failed'));
+    it('should throw original error if the session is over', async () => {
+      const recoverSession = vi.fn().mockRejectedValue(new Error('The session has ended'));
       apiClient.setTokenGetter(() => 'expired-token');
-      apiClient.setRefreshHandler(refreshHandler);
+      apiClient.setSessionRecovery(recoverSession);
 
       server.use(
         http.get(`${API_BASE}/api/v1/secured`, () => {
@@ -391,11 +374,31 @@ describe('apiClient', () => {
       );
 
       await expect(apiClient.get('/api/v1/secured')).rejects.toThrow(APIError);
-      expect(refreshHandler).toHaveBeenCalledOnce();
+      expect(recoverSession).toHaveBeenCalledOnce();
 
       // Clean up
       apiClient.setTokenGetter(() => null);
     });
+  });
+
+  it('repeats a request with a token that was replaced while it ran, without a recovery', async () => {
+    const recoverSession = vi.fn().mockResolvedValue(undefined);
+    let token = 'old-token';
+    apiClient.setTokenGetter(() => token);
+    apiClient.setSessionRecovery(recoverSession);
+    server.use(
+      http.get(`${API_BASE}/api/v1/overtaken`, ({ request }) => {
+        if (request.headers.get('Authorization') === 'Bearer old-token') {
+          token = 'new-token';
+          return HttpResponse.json({ code: 'UNAUTHORIZED' }, { status: 401 });
+        }
+        return HttpResponse.json({ ok: true });
+      })
+    );
+
+    expect(await apiClient.get('/api/v1/overtaken')).toEqual({ ok: true });
+    expect(recoverSession).not.toHaveBeenCalled();
+    apiClient.setTokenGetter(() => null);
   });
 
   describe('getWithHeaders', () => {
@@ -421,11 +424,11 @@ describe('apiClient', () => {
       expect(headers.get('x-has-more')).toBeNull();
     });
 
-    it('keeps the single-flight refresh and returns the headers of the retried response', async () => {
-      const refreshHandler = vi.fn().mockResolvedValue(undefined);
+    it('recovers the session and returns the headers of the repeated request', async () => {
+      const recoverSession = vi.fn().mockResolvedValue(undefined);
       let calls = 0;
       apiClient.setTokenGetter(() => 'token');
-      apiClient.setRefreshHandler(refreshHandler);
+      apiClient.setSessionRecovery(recoverSession);
       server.use(
         http.get(`${API_BASE}/api/v1/paged-protected`, () => {
           calls++;
@@ -436,7 +439,7 @@ describe('apiClient', () => {
 
       const { data, headers } = await apiClient.getWithHeaders('/api/v1/paged-protected');
 
-      expect(refreshHandler).toHaveBeenCalledOnce();
+      expect(recoverSession).toHaveBeenCalledOnce();
       expect(data).toEqual({ ok: true });
       expect(headers.get('x-has-more')).toBe('false');
       apiClient.setTokenGetter(() => null);

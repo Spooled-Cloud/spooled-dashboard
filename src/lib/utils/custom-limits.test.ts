@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeCustomLimits, limitToFormValue, UNLIMITED } from './custom-limits';
+import { invalidLimitKeys, mergeCustomLimits, limitToFormValue, UNLIMITED } from './custom-limits';
 
 describe('mergeCustomLimits', () => {
   it('keeps unedited keys, including hidden ones and explicit null', () => {
@@ -33,6 +33,13 @@ describe('mergeCustomLimits', () => {
       rate_limit_burst: 500,
       max_queues: 2,
     });
+  });
+
+  it('names what is no whole number from 0 up, and leaves the rest alone', () => {
+    const initial = { a: '', b: '5', c: '-1', d: '2', e: '2', f: '2' };
+    const edited = { a: '-5', b: '1.5', c: '-1', d: '', e: UNLIMITED, f: '1e6' };
+    expect(invalidLimitKeys(initial, edited)).toEqual(['a', 'b']);
+    expect(mergeCustomLimits(null, { f: '2' }, { f: '1e6' })).toEqual({ f: 1_000_000 });
   });
 
   it('returns null when no overrides remain', () => {

@@ -60,7 +60,6 @@ export async function mockAuthenticatedState() {
   const { useAuthStore } = await import('@/stores/auth');
   useAuthStore.setState({
     accessToken: 'test-access-token',
-    refreshToken: 'test-refresh-token',
     user: {
       organization_id: 'org-1',
       api_key_id: 'key-1',
@@ -87,7 +86,6 @@ export async function clearAuthState() {
   const { useAuthStore } = await import('@/stores/auth');
   useAuthStore.setState({
     accessToken: null,
-    refreshToken: null,
     user: null,
     currentOrganization: null,
     isAuthenticated: false,

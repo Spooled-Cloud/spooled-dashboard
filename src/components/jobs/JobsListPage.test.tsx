@@ -116,7 +116,7 @@ describe('JobsListPage', () => {
           expect(screen.getByText('Queue')).toBeInTheDocument();
           expect(screen.getByText('Status')).toBeInTheDocument();
           expect(screen.getByText('Priority')).toBeInTheDocument();
-          expect(screen.getByText('Attempt')).toBeInTheDocument();
+          expect(screen.getByText('Retries')).toBeInTheDocument();
           expect(screen.getByText('Created')).toBeInTheDocument();
           expect(screen.getByText('Actions')).toBeInTheDocument();
         },

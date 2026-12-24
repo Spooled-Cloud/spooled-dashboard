@@ -108,6 +108,31 @@ describe('Runtime Configuration', () => {
       expect(config.commit).toBe('abc123def');
     });
 
+    it.each([
+      ['https://host.example/spooled', 'https://host.example/spooled'],
+      ['https://host.example/spooled/', 'https://host.example/spooled'],
+      ['https://host.example/', 'https://host.example'],
+      // Worked before paths were kept: the client adds /api/v1 itself.
+      ['https://host.example/api/v1', 'https://host.example'],
+      ['https://host.example/spooled/api/v1/', 'https://host.example/spooled'],
+    ])('reads the API address %s as the base %s', (given, base) => {
+      const wsUrl = given.replace('https', 'wss');
+      expect(validateRuntimeConfig({ apiUrl: given, wsUrl })).toMatchObject({
+        apiUrl: base,
+        wsUrl: base.replace('https', 'wss'),
+      });
+    });
+
+    it('keeps the Turnstile site key, and ignores one that is no text', () => {
+      const urls = { apiUrl: 'https://api.example.com', wsUrl: 'wss://api.example.com' };
+      expect(validateRuntimeConfig({ ...urls, turnstileSiteKey: '0x4AAA' }).turnstileSiteKey).toBe(
+        '0x4AAA'
+      );
+      expect(validateRuntimeConfig({ ...urls, turnstileSiteKey: 5 }).turnstileSiteKey).toBe(
+        undefined
+      );
+    });
+
     it('should accept valid http/ws config for local dev', () => {
       const config = validateRuntimeConfig({
         apiUrl: 'http://localhost:8080',
@@ -186,6 +211,7 @@ describe('Runtime Configuration', () => {
         method: 'GET',
         credentials: 'same-origin',
         headers: { Accept: 'application/json' },
+        signal: expect.any(AbortSignal),
       });
       expect(config.apiUrl).toBe('https://api.spooled.cloud');
       expect(config.wsUrl).toBe('wss://api.spooled.cloud');

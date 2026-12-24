@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import { server } from '@/test/mocks/server';
 import { mockDashboard } from '@/test/mocks/handlers';
 import { render, screen, waitFor, mockAuthenticatedState } from '@/test/utils';
+import { queryClient } from '@/lib/query-client';
 import { DeadLetterQueuePage } from './DeadLetterQueuePage';
 import { DeadLetterActionBar } from '@/components/dashboard/DashboardHomeEnhanced';
 
@@ -108,20 +109,41 @@ describe('DeadLetterQueuePage with an unrestricted key', () => {
 
   it('still retries selected jobs in one job_ids request', async () => {
     let bulkBody: Record<string, unknown> | undefined;
+    const row = (id: string) => ({
+      id,
+      queue_name: 'emails',
+      status: 'deadletter',
+      priority: 0,
+      attempt: 3,
+      max_retries: 3,
+      job_type: 'send',
+      last_error: null,
+      created_at: '2024-01-01T00:03:00Z',
+      scheduled_at: null,
+      started_at: null,
+      completed_at: null,
+    });
     server.use(
+      http.get(`${API_BASE}/api/v1/jobs/dlq`, () => HttpResponse.json([row('a'), row('b')])),
       http.post(`${API_BASE}/api/v1/jobs/dlq/retry`, async ({ request }) => {
         bulkBody = (await request.json()) as Record<string, unknown>;
-        return HttpResponse.json({ retried_count: 1, retried_jobs: ['job-dlq-1'] });
+        return HttpResponse.json({
+          retried_count: 2,
+          retried_jobs: ['a', 'b'],
+          skipped_jobs: [],
+        });
       })
     );
+    queryClient.clear();
     const user = userEvent.setup();
     render(<DeadLetterQueuePage />);
-    const retryButtons = await screen.findAllByTitle('Retry job');
-    await user.click(retryButtons[0]);
+    await user.click(await screen.findByRole('checkbox', { name: 'Select job b' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select job a' }));
+    await user.click(screen.getByRole('button', { name: /retry selected/i }));
     const confirm = await screen.findAllByRole('button', { name: /^retry$/i });
     await user.click(confirm[confirm.length - 1]);
 
-    await waitFor(() => expect(bulkBody).toEqual({ job_ids: ['job-dlq-1'] }));
+    await waitFor(() => expect(bulkBody).toEqual({ job_ids: ['a', 'b'] }));
   });
 });
 

@@ -12,6 +12,7 @@ import {
   WEBHOOK_EVENTS,
   WEBHOOK_FORMATS,
   webhookFormatLabel,
+  webhookUrlForDisplay,
 } from './webhooks';
 
 const API_BASE = 'https://api.spooled.cloud';
@@ -282,5 +283,29 @@ describe('inboundWebhooksAPI.listDeliveries', () => {
     );
     const error = await inboundWebhooksAPI.listDeliveries().catch((e: unknown) => e);
     expect((error as APIError).isForbidden()).toBe(true);
+  });
+});
+
+describe('webhookUrlForDisplay', () => {
+  it('leaves the posting secret of a chat address out', () => {
+    const slack = 'https://hooks.slack.com/services/T000/B000/s3cr3tTOKEN';
+    expect(webhookUrlForDisplay({ url: slack, format: 'slack' })).toBe(
+      'https://hooks.slack.com/…OKEN'
+    );
+    // The same address in the JSON format, or from a server that knows no formats.
+    expect(webhookUrlForDisplay({ url: slack, format: 'json' })).not.toContain('s3cr3t');
+    expect(webhookUrlForDisplay({ url: slack })).not.toContain('s3cr3t');
+    expect(
+      webhookUrlForDisplay({ url: 'https://chat.example.com/hooks/s3cr3tTOKEN', format: 'slack' })
+    ).toBe('https://chat.example.com/…OKEN');
+  });
+
+  it('hides a query, which often holds a token, and keeps a plain address whole', () => {
+    expect(webhookUrlForDisplay({ url: 'https://a.example/hook?token=abc', format: 'json' })).toBe(
+      'https://a.example/hook?…'
+    );
+    expect(webhookUrlForDisplay({ url: 'https://a.example/hook', format: 'json' })).toBe(
+      'https://a.example/hook'
+    );
   });
 });

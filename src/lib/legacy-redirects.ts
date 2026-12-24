@@ -1,6 +1,6 @@
 /**
- * Paths people guess or remember that have no page, and the page that exists. Wired into
- * `redirects` in astro.config.mjs, so the Node server answers them before any page renders.
+ * Paths people guess or remember that have no page, and the page that exists. The middleware
+ * answers them, before any page renders.
  *
  * Temporary (302) so that a path can still become a real page later without browsers
  * holding on to the redirect.

@@ -85,7 +85,7 @@ describe('QueueDetailsPage', () => {
     );
     render(<QueueDetailsPage queueName="default" />);
     const label = await screen.findByText('Dead Letter');
-    const value = label.previousElementSibling;
+    const value = label.nextElementSibling;
     expect(value).not.toBeNull();
     expect(value).toHaveTextContent('—');
     expect(value).not.toHaveTextContent('0');
@@ -156,5 +156,49 @@ describe('QueueDetailsPage', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(puts).toBe(0);
     expect(JSON.stringify(vi.mocked(toast.error).mock.calls)).toMatch(/whole number of seconds/);
+  });
+
+  it('reads the statistics again when the stream says that something changed, and nothing else', async () => {
+    const listeners: Record<string, (event: MessageEvent) => void> = {};
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      constructor() {
+        queueMicrotask(() => this.onopen?.());
+      }
+      addEventListener(name: string, listener: (event: MessageEvent) => void) {
+        listeners[name] = listener;
+      }
+      close() {}
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const asked: string[] = [];
+    const listen = ({ request }: { request: Request }) => {
+      asked.push(new URL(request.url).pathname.replace('/api/v1', ''));
+    };
+    server.events.on('request:start', listen);
+    try {
+      queryClient.clear();
+      render(<QueueDetailsPage queueName="default" />);
+      await waitFor(() => expect(listeners['queue.stats']).toBeDefined());
+      await waitFor(() => expect(asked).toContain('/queues/default/stats'));
+      const frame = async (pending: number) => {
+        const data = { queue_name: 'default', pending, processing: 0, completed: 9, failed: 0 };
+        listeners['queue.stats'](
+          new MessageEvent('queue.stats', { data: JSON.stringify({ type: 'QueueStats', data }) })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      };
+      await frame(1);
+      asked.length = 0;
+
+      await frame(1);
+      await frame(1);
+      expect(asked).toEqual([]);
+      await frame(2);
+      expect(asked).toEqual(['/queues/default/stats']);
+    } finally {
+      server.events.removeListener('request:start', listen);
+      vi.unstubAllGlobals();
+    }
   });
 });

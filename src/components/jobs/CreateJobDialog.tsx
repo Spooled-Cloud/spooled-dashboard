@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { jobsAPI } from '@/lib/api/jobs';
-import { queuesAPI } from '@/lib/api/queues';
+import { jobTypeError } from '@/lib/api/job-type';
 import { queryKeys } from '@/lib/query-client';
 import {
   Dialog,
@@ -22,12 +22,25 @@ import { toast } from 'sonner';
 import type { CreateJobRequest } from '@/lib/types';
 import { APIError } from '@/lib/api/client';
 import { timeoutMsToSeconds } from '@/lib/api/timeout';
-import { localDateTimeToIso, parseMaxRetries } from './job-form-utils';
+import { QueueNameField } from '@/components/queues/QueueNameField';
+import {
+  MAX_RETRIES_MAX,
+  MAX_RETRIES_MIN,
+  PRIORITY_ERROR,
+  PRIORITY_MAX,
+  PRIORITY_MIN,
+  localDateTimeToIso,
+  parseMaxRetries,
+  parsePriority,
+} from './job-form-utils';
 
 interface CreateJobDialogProps {
   trigger?: React.ReactNode;
   defaultQueue?: string;
   onSuccess?: (jobId: string) => void;
+  /** Set both to open the dialog from somewhere else on the page as well. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 function localTimeZone(): string {
@@ -38,8 +51,15 @@ function localTimeZone(): string {
   }
 }
 
-export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobDialogProps) {
-  const [open, setOpen] = useState(false);
+export function CreateJobDialog({
+  trigger,
+  defaultQueue,
+  onSuccess,
+  open: controlledOpen,
+  onOpenChange,
+}: CreateJobDialogProps) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
@@ -54,20 +74,12 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
   const [scheduledAt, setScheduledAt] = useState('');
   const [metadata, setMetadata] = useState('');
 
-  // Fetch queues for dropdown
-  const { data: queues } = useQuery({
-    queryKey: queryKeys.queues.list(),
-    queryFn: () => queuesAPI.list(),
-    enabled: open,
-  });
-
   const createMutation = useMutation({
     mutationFn: (data: CreateJobRequest) => jobsAPI.create(data),
     onSuccess: (result) => {
       toast.success('Job created', { description: `Job ID: ${result.id.slice(0, 8)}...` });
       queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all });
-      setOpen(false);
-      resetForm();
+      handleOpenChange(false);
       onSuccess?.(result.id);
     },
     onError: (err) => {
@@ -93,17 +105,19 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
     setError(null);
   };
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOwnOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+    if (!nextOpen) resetForm();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     // Validate required fields
-    if (!queue) {
+    if (!queue.trim()) {
       setError('Queue is required');
-      return;
-    }
-    if (!jobType) {
-      setError('Job type is required');
       return;
     }
 
@@ -113,6 +127,17 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
       parsedPayload = JSON.parse(payload);
     } catch {
       setError('Invalid JSON payload');
+      return;
+    }
+    const typeError = jobTypeError(parsedPayload, jobType.trim());
+    if (typeError) {
+      setError(typeError);
+      return;
+    }
+
+    const parsedPriority = priority.trim() === '' ? 0 : parsePriority(priority);
+    if (parsedPriority === null) {
+      setError(PRIORITY_ERROR);
       return;
     }
 
@@ -148,10 +173,10 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
     }
 
     const request: CreateJobRequest = {
-      queue,
-      job_type: jobType,
+      queue: queue.trim(),
+      job_type: jobType.trim() || undefined,
       payload: parsedPayload,
-      priority: parseInt(priority, 10) || 0,
+      priority: parsedPriority,
       max_retries: parseMaxRetries(maxRetries),
       timeout_ms,
       scheduled_at: scheduledAtIso,
@@ -162,13 +187,7 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) resetForm();
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         {trigger || (
           <Button size="sm">
@@ -177,7 +196,7 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[600px]">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Create New Job</DialogTitle>
@@ -195,21 +214,7 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
             {/* Queue Selection */}
             <div className="grid gap-2">
               <Label htmlFor="queue">Queue *</Label>
-              <Input
-                id="queue"
-                list="create-job-queues"
-                placeholder="Select or type a queue name"
-                autoComplete="off"
-                value={queue}
-                onChange={(e) => setQueue(e.target.value)}
-              />
-              <datalist id="create-job-queues">
-                {queues?.map((q) => (
-                  <option key={q.name} value={q.name}>
-                    {q.paused ? 'paused' : undefined}
-                  </option>
-                ))}
-              </datalist>
+              <QueueNameField id="queue" value={queue} onChange={setQueue} />
               <p className="text-xs text-muted-foreground">
                 Pick an existing queue or type a new name; the queue is created on first use.
               </p>
@@ -245,6 +250,8 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
                 <Input
                   id="priority"
                   type="number"
+                  min={PRIORITY_MIN}
+                  max={PRIORITY_MAX}
                   placeholder="0"
                   value={priority}
                   onChange={(e) => setPriority(e.target.value)}
@@ -256,8 +263,8 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
                 <Input
                   id="maxRetries"
                   type="number"
-                  min="0"
-                  max="100"
+                  min={MAX_RETRIES_MIN}
+                  max={MAX_RETRIES_MAX}
                   placeholder="Default from queue"
                   value={maxRetries}
                   onChange={(e) => setMaxRetries(e.target.value)}
@@ -309,7 +316,7 @@ export function CreateJobDialog({ trigger, defaultQueue, onSuccess }: CreateJobD
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={createMutation.isPending}
             >
               Cancel

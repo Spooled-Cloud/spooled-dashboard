@@ -176,21 +176,6 @@ describe('TableRow', () => {
     const row = screen.getByTestId('row');
     expect(row).toHaveClass('custom-row');
   });
-
-  it('should have hover styling', () => {
-    render(
-      <Table>
-        <TableBody>
-          <TableRow data-testid="row">
-            <TableCell>Cell</TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>
-    );
-
-    const row = screen.getByTestId('row');
-    expect(row).toHaveClass('hover:bg-muted/50');
-  });
 });
 
 describe('TableHead', () => {

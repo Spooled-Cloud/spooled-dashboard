@@ -107,28 +107,16 @@ describe('OnboardingPage', () => {
     expect(emailInput).toHaveValue('billing@example.com');
   });
 
-  it('should display organization details card title', () => {
-    render(<OnboardingPage />);
-
-    expect(screen.getByText('Organization Details')).toBeInTheDocument();
-  });
-
   it('should display helpful description', () => {
     render(<OnboardingPage />);
 
-    expect(
-      screen.getByText('Enter your organization information. An API key will be generated for you.')
-    ).toBeInTheDocument();
+    expect(screen.getByText('You get an API key for it right away.')).toBeInTheDocument();
   });
 
   it('should display slug format hint', () => {
     render(<OnboardingPage />);
 
-    expect(
-      screen.getByText(
-        /Used in URLs and API endpoints. Only lowercase letters, numbers, and hyphens/
-      )
-    ).toBeInTheDocument();
+    expect(screen.getByText(/starting with a letter/)).toBeInTheDocument();
   });
 });
 
@@ -213,12 +201,41 @@ describe('OnboardingPage copy API key', () => {
       await user.type(screen.getByLabelText('Organization Name'), 'Acme');
       await user.click(screen.getByRole('button', { name: /create organization/i }));
 
-      await user.click(await screen.findByTitle('Copy to clipboard'));
+      await user.click(await screen.findByRole('button', { name: 'Copy API key' }));
 
       expect(await screen.findByText(/could not copy automatically/i)).toBeInTheDocument();
       await waitFor(() => expect(unhandled).not.toHaveBeenCalled());
     } finally {
       process.off('unhandledRejection', unhandled);
     }
+  });
+
+  it('keeps a slug that was edited by hand, and makes one the API accepts', async () => {
+    const user = userEvent.setup();
+    render(<OnboardingPage />);
+    const name = screen.getByLabelText(/organization name/i);
+    const slug = screen.getByLabelText(/url slug/i);
+    await user.type(name, '3M');
+    expect(slug).toHaveValue('org-3m');
+    await user.clear(slug);
+    await user.type(slug, 'mmm');
+    await user.type(name, ' Company');
+    expect(slug).toHaveValue('mmm');
+  });
+
+  it('says what is wrong with a slug before it is sent', async () => {
+    const create = vi.spyOn(organizationsAPI, 'create');
+    create.mockClear();
+    const user = userEvent.setup();
+    render(<OnboardingPage />);
+    await user.type(screen.getByLabelText(/organization name/i), 'Acme');
+    const slug = screen.getByLabelText(/url slug/i);
+    await user.clear(slug);
+    await user.type(slug, '3m-company');
+    // Past the browser's own check, as with a browser that has none.
+    slug.closest('form')!.noValidate = true;
+    await user.click(screen.getByRole('button', { name: /create organization/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('must start with a letter');
+    expect(create).not.toHaveBeenCalled();
   });
 });

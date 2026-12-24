@@ -3,8 +3,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { queryClient, queryKeys, shouldRetryQuery } from './query-client';
-import { APIError } from '@/lib/api/client';
+import { queryClient, queryKeys, queryRetryDelay, shouldRetryQuery } from './query-client';
+import { APIError, RequestTimeoutError } from '@/lib/api/client';
 
 describe('queryClient', () => {
   it('should be a QueryClient instance', () => {
@@ -28,6 +28,27 @@ describe('queryClient', () => {
     for (const status of [400, 401, 403, 404, 429]) {
       expect(shouldRetryQuery(0, new APIError(status, 'X', 'nope'))).toBe(false);
     }
+  });
+
+  it('waits out the rate limit when the API says for how long', () => {
+    const refused = (seconds: number) =>
+      new APIError(429, 'RATE_LIMIT_EXCEEDED', 'Rate limit exceeded', undefined, seconds * 1000);
+    expect(shouldRetryQuery(0, refused(1))).toBe(true);
+    expect(shouldRetryQuery(1, refused(1))).toBe(true);
+    expect(shouldRetryQuery(2, refused(1))).toBe(false);
+    expect(shouldRetryQuery(0, refused(60))).toBe(false);
+    const delay = queryRetryDelay(0, refused(2));
+    expect(delay).toBeGreaterThanOrEqual(2000);
+    expect(delay).toBeLessThan(3000);
+  });
+
+  it('does not wait for a plan limit, which stays reached', () => {
+    const cap = new APIError(429, 'QUOTA_EXCEEDED', 'queues limit reached (2/2)', undefined, 1000);
+    expect(shouldRetryQuery(0, cap)).toBe(false);
+  });
+
+  it('does not repeat a request that ran into the time limit', () => {
+    expect(shouldRetryQuery(0, new RequestTimeoutError('late'))).toBe(false);
   });
 
   it('retries 5xx and network errors up to 3 times', () => {
@@ -200,14 +221,6 @@ describe('queryKeys', () => {
 
     it('should have detail key with id', () => {
       expect(queryKeys.organizations.detail('org-1')).toEqual(['organizations', 'detail', 'org-1']);
-    });
-
-    it('should have members key with id', () => {
-      expect(queryKeys.organizations.members('org-1')).toEqual([
-        'organizations',
-        'members',
-        'org-1',
-      ]);
     });
   });
 });

@@ -15,8 +15,9 @@ import {
   Clock,
   GitBranch,
   Bell,
-  Zap,
 } from 'lucide-react';
+import { useAuthStore } from '@/stores/auth';
+import { isQueueScopedKey } from '@/lib/utils/key-scope';
 import { usageAPI, type UsageInfo, type UsageItem } from '@/lib/api/usage';
 
 interface UsageWidgetProps {
@@ -26,7 +27,13 @@ interface UsageWidgetProps {
   showUpgrade?: boolean;
 }
 
-export function UsageWidget({ compact = false, showUpgrade = true }: UsageWidgetProps) {
+/** Plan usage. A queue-scoped key may not read it (403), so it gets nothing here. */
+export function UsageWidget(props: UsageWidgetProps) {
+  const queueScoped = isQueueScopedKey(useAuthStore((s) => s.user?.queues));
+  return queueScoped ? null : <OrganizationUsage {...props} />;
+}
+
+function OrganizationUsage({ compact = false, showUpgrade = true }: UsageWidgetProps) {
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -58,7 +65,7 @@ export function UsageWidget({ compact = false, showUpgrade = true }: UsageWidget
         <CardHeader>
           <Skeleton className="h-6 w-40" />
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="stack-y-4">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-8 w-full" />
           ))}
@@ -106,7 +113,9 @@ export function UsageWidget({ compact = false, showUpgrade = true }: UsageWidget
       <div className="flex items-center gap-2">
         <Badge
           variant={usage.plan === 'free' ? 'outline' : 'secondary'}
-          className={usage.plan === 'free' ? 'border-amber-500 text-amber-600' : ''}
+          className={
+            usage.plan === 'free' ? 'border-status-warning text-status-warning-foreground' : ''
+          }
         >
           {usage.plan_display_name}
         </Badge>
@@ -129,24 +138,21 @@ export function UsageWidget({ compact = false, showUpgrade = true }: UsageWidget
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2">
-              <Zap className="h-5 w-5" />
-              Usage & Limits
-            </CardTitle>
+            <CardTitle>Usage & Limits</CardTitle>
             <CardDescription>Your {usage.plan_display_name} plan resource usage</CardDescription>
           </div>
           <Badge
             variant={isFree ? 'outline' : 'secondary'}
-            className={isFree ? 'border-amber-500 text-amber-600' : ''}
+            className={isFree ? 'border-status-warning text-status-warning-foreground' : ''}
           >
             {usage.plan_display_name}
           </Badge>
         </div>
       </CardHeader>
-      <CardContent className="space-y-6">
+      <CardContent className="@container stack-y-5">
         {/* Warnings */}
         {usage.warnings.length > 0 && (
-          <div className="space-y-2">
+          <div className="stack-y-2">
             {usage.warnings.map((warning, i) => (
               <Alert
                 key={i}
@@ -165,7 +171,7 @@ export function UsageWidget({ compact = false, showUpgrade = true }: UsageWidget
         )}
 
         {/* Usage Grid */}
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-x-8 gap-y-4 @lg:grid-cols-2">
           <UsageBar
             label="Jobs Today"
             icon={<Briefcase className="h-4 w-4" />}
@@ -240,7 +246,7 @@ export function UsageWidget({ compact = false, showUpgrade = true }: UsageWidget
 
         {/* Upgrade Prompt */}
         {showUpgrade && isFree && (
-          <div className="bg-muted/40 rounded-lg border border-border p-4">
+          <div className="rounded-lg border border-border p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="font-medium">Need higher limits?</p>
@@ -277,7 +283,7 @@ interface UsageBarProps {
 function UsageBar({ label, icon, usage, isFree }: UsageBarProps) {
   if (usage.is_disabled) {
     return (
-      <div className="space-y-1">
+      <div className="stack-y-1">
         <div className="flex items-center justify-between text-sm">
           <div className="flex items-center gap-2 text-muted-foreground">
             {icon}
@@ -287,7 +293,7 @@ function UsageBar({ label, icon, usage, isFree }: UsageBarProps) {
             Upgrade to unlock
           </Badge>
         </div>
-        <Progress value={0} className="bg-muted/50 h-2" />
+        <Progress value={0} className="h-1.5 bg-transparent" />
       </div>
     );
   }
@@ -299,7 +305,7 @@ function UsageBar({ label, icon, usage, isFree }: UsageBarProps) {
   const isCritical = percentage >= 100;
 
   return (
-    <div className="space-y-1">
+    <div className="stack-y-1">
       <div className="flex items-center justify-between text-sm">
         <div className="flex items-center gap-2 text-muted-foreground">
           {icon}
@@ -307,15 +313,20 @@ function UsageBar({ label, icon, usage, isFree }: UsageBarProps) {
         </div>
         <span
           className={
-            isCritical ? 'font-medium text-red-600' : isWarning ? 'font-medium text-amber-600' : ''
+            'tabular-nums ' +
+            (isCritical
+              ? 'font-medium text-red-600'
+              : isWarning
+                ? 'font-medium text-status-warning-foreground'
+                : '')
           }
         >
-          {usage.current} / {usage.limit ?? '∞'}
+          {usage.current.toLocaleString()} / {usage.limit?.toLocaleString() ?? '∞'}
         </span>
       </div>
       <Progress
         value={Math.min(percentage, 100)}
-        className={`h-2 ${
+        className={`h-1.5 ${
           isCritical ? '[&>div]:bg-red-500' : isWarning ? '[&>div]:bg-amber-500' : ''
         }`}
       />

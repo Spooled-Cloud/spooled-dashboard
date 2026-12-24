@@ -134,8 +134,6 @@ export const API_ENDPOINTS = {
     GET: (id: string) => `/api/v1/organizations/${id}`,
     UPDATE: (id: string) => `/api/v1/organizations/${id}`,
     DELETE: (id: string) => `/api/v1/organizations/${id}`,
-    MEMBERS: (id: string) => `/api/v1/organizations/${id}/members`,
-    INVITE: (id: string) => `/api/v1/organizations/${id}/members`,
     BILLING_EMAIL_VERIFICATION: '/api/v1/organizations/billing-email/verification',
     BILLING_EMAIL_VERIFY: '/api/v1/organizations/billing-email/verify',
   },

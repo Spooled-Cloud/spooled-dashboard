@@ -60,10 +60,14 @@ export interface LoginResponse {
 
 export interface EmailLoginStartRequest {
   email: string;
+  /** Needed when the API checks Cloudflare Turnstile. */
+  turnstile_token?: string;
 }
 
 export interface EmailLoginStartResponse {
-  sent: boolean;
+  message: string;
+  /** The address with most of it hidden. */
+  email_sent_to: string;
 }
 
 export interface EmailLoginVerifyRequest {
@@ -71,24 +75,24 @@ export interface EmailLoginVerifyRequest {
   code: string;
 }
 
-export interface EmailLoginVerifyResponse extends LoginResponse {
-  user_id: string;
-  email: string;
-  organizations: Array<{ id: string; role: string }>;
-}
+/** `login` opens the organization of the address, `signup` means no confirmed one has it. */
+export type EmailLoginVerifyResponse =
+  | ({ type: 'login' } & LoginResponse)
+  | {
+      type: 'signup';
+      signup_token: string;
+      email: string;
+      expires_in: number;
+      /** An organization uses the address and has not confirmed it. */
+      unverified_org_exists: boolean;
+    };
 
 // ============================================================================
 // Job Types
 // ============================================================================
 
 export type JobStatus =
-  | 'pending'
-  | 'scheduled'
-  | 'processing'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-  | 'deadletter';
+  'pending' | 'scheduled' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'deadletter';
 
 export type BackoffType = 'exponential' | 'linear' | 'fixed';
 
@@ -123,7 +127,7 @@ export interface Job {
 
 export interface CreateJobRequest {
   queue: string;
-  job_type: string;
+  job_type?: string;
   payload: unknown;
   priority?: number;
   max_retries?: number;
@@ -165,6 +169,7 @@ export interface Queue {
   max_retry_delay_ms?: number;
   job_timeout_ms: number;
   paused: boolean;
+  /** Empty when the API does not say: in the list, and for a queue without a configuration. */
   created_at: string;
   updated_at: string;
 }
@@ -210,7 +215,8 @@ export interface Worker {
   last_heartbeat: string;
   /** Registration time. The list summary does not carry it; only the detail response does. */
   started_at?: string;
-  metadata?: Record<string, string>;
+  /** Whatever JSON the worker registered or sent with a heartbeat. */
+  metadata?: Record<string, unknown>;
   /**
    * Jobs this worker completed while holding a live lease. Sent by backend 0.1.122 and later;
    * `undefined` against an older backend, which has no counters (never show a made-up 0).

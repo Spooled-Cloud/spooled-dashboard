@@ -12,11 +12,14 @@ import { CopyButton } from '@/components/ui/data-table';
 import { SSEIndicator } from '@/components/ui/sse-indicator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { isNotFoundAnswer } from '@/lib/query-errors';
 import { jobsAPI } from '@/lib/api/jobs';
 import { APIError } from '@/lib/api/client';
 import { useJobSSE } from '@/lib/hooks/use-sse';
 import { queryKeys } from '@/lib/query-client';
-import { formatRelativeTime, formatDateTime, formatJobId } from '@/lib/utils/format';
+import { formatRelativeTime, formatDateTime, formatJobId, formatTimeout } from '@/lib/utils/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   RefreshCw,
@@ -27,7 +30,6 @@ import {
   Copy,
   CheckCheck,
   ArrowUp,
-  GitBranch,
   Loader2,
   Play,
   Pause,
@@ -36,9 +38,11 @@ import {
 import type { Job } from '@/lib/types';
 import type { LucideIcon } from 'lucide-react';
 import { buildJobTimeline } from './job-timeline';
+import { JobThread } from './JobThread';
 import type { TimelineIcon, TimelineVariant } from './job-timeline';
 import { toast } from 'sonner';
 import { copyText } from '@/lib/utils/clipboard';
+import { PRIORITY_ERROR, PRIORITY_MAX, PRIORITY_MIN, parsePriority } from './job-form-utils';
 
 interface JobDetailsContentProps {
   jobId: string;
@@ -80,7 +84,10 @@ export function JsonDisplay({ data, title }: { data: unknown; title: string }) {
           <h4 className="text-sm font-medium">{title}</h4>
           <span className="text-xs text-muted-foreground">({sizeKB.toFixed(1)} KB)</span>
           {isLarge && (
-            <Badge variant="outline" className="border-amber-500/50 text-xs text-amber-600">
+            <Badge
+              variant="outline"
+              className="border-status-warning text-xs text-status-warning-foreground"
+            >
               Large payload
             </Badge>
           )}
@@ -88,20 +95,18 @@ export function JsonDisplay({ data, title }: { data: unknown; title: string }) {
         <Button variant="ghost" size="sm" onClick={handleCopy}>
           {copied ? (
             <>
-              <CheckCheck className="mr-1 h-3 w-3" />
+              <CheckCheck className="h-3 w-3" />
               Copied
             </>
           ) : (
             <>
-              <Copy className="mr-1 h-3 w-3" />
+              <Copy className="h-3 w-3" />
               Copy
             </>
           )}
         </Button>
       </div>
-      <pre
-        className={`bg-muted/30 overflow-x-auto rounded-lg border p-4 text-xs ${isLarge ? 'max-h-96' : ''}`}
-      >
+      <pre className={`overflow-x-auto rounded-lg border p-4 text-xs ${isLarge ? 'max-h-96' : ''}`}>
         <code className="font-mono">{jsonString}</code>
       </pre>
     </div>
@@ -120,7 +125,7 @@ const TIMELINE_ICONS: Record<TimelineIcon, LucideIcon> = {
 };
 
 const TIMELINE_COLORS: Record<TimelineVariant, string> = {
-  default: 'bg-primary/10 text-primary',
+  default: 'text-primary',
   success: 'bg-emerald-500/10 text-emerald-600',
   danger: 'bg-red-500/10 text-red-600',
   warning: 'bg-amber-500/10 text-amber-600',
@@ -143,7 +148,7 @@ function absoluteTime(value: string): string | undefined {
  * route (404), an empty history or any other failure falls back, without an error, to the
  * timeline derived from the job's own fields.
  */
-function JobTimeline({ job }: { job: Job }) {
+function useJobTimeline(job: Job) {
   const isTerminal = ['completed', 'failed', 'cancelled', 'deadletter'].includes(job.status);
 
   const { data, isError, error } = useQuery({
@@ -167,9 +172,22 @@ function JobTimeline({ job }: { job: Job }) {
   const events = buildJobTimeline(job, data?.events);
   const truncated = Boolean(data && (data.hasMore ?? data.events.length >= HISTORY_PAGE_LIMIT));
   const historyFailed = isError && !(error instanceof APIError && error.isNotFound());
+  return { events, truncated, historyFailed };
+}
+
+/** More events than this are a list, not a line. */
+const MAX_KNOTS = 24;
+
+function JobLifeline({ job }: { job: Job }) {
+  const { events } = useJobTimeline(job);
+  return events.length <= MAX_KNOTS ? <JobThread job={job} timeline={events} /> : null;
+}
+
+function JobTimeline({ job }: { job: Job }) {
+  const { events, truncated, historyFailed } = useJobTimeline(job);
 
   return (
-    <div className="space-y-3" data-testid="job-timeline">
+    <div className="stack-y-3" data-testid="job-timeline">
       {events.map((event, idx) => {
         const Icon = TIMELINE_ICONS[event.icon];
         return (
@@ -210,7 +228,7 @@ function JobTimeline({ job }: { job: Job }) {
                 )}
               </p>
               {event.summary && (
-                <p className="mt-0.5 break-words text-xs text-muted-foreground">{event.summary}</p>
+                <p className="mt-0.5 text-xs break-words text-muted-foreground">{event.summary}</p>
               )}
             </div>
           </motion.div>
@@ -231,7 +249,7 @@ function JobTimeline({ job }: { job: Job }) {
 }
 
 function JobDependenciesPanel({ jobId }: { jobId: string }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading } = useQuery({
     queryKey: ['job-dependencies', jobId],
     queryFn: () => jobsAPI.getDependencies(jobId),
     retry: false,
@@ -242,7 +260,7 @@ function JobDependenciesPanel({ jobId }: { jobId: string }) {
     return <Skeleton className="h-24" />;
   }
 
-  if (error || !data) {
+  if (!data) {
     return null; // Hide if no dependencies
   }
 
@@ -256,12 +274,9 @@ function JobDependenciesPanel({ jobId }: { jobId: string }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <GitBranch className="h-4 w-4" />
-          Dependencies
-        </CardTitle>
+        <CardTitle className="text-base">Dependencies</CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="stack-y-4">
         {dependencies.length > 0 && (
           <div>
             <p className="mb-2 text-sm text-muted-foreground">Depends on ({dependencies.length})</p>
@@ -270,7 +285,7 @@ function JobDependenciesPanel({ jobId }: { jobId: string }) {
                 <a
                   key={dep.job_id}
                   href={`/jobs/${dep.job_id}`}
-                  className="hover:bg-muted/80 inline-flex items-center gap-1 rounded bg-muted px-2 py-1 font-mono text-xs"
+                  className="inline-flex items-center gap-1 rounded bg-muted px-2 py-1 font-mono text-xs"
                 >
                   {formatJobId(dep.job_id, 8)}
                   <JobStatusBadge status={dep.status as Job['status']} size="sm" />
@@ -287,7 +302,7 @@ function JobDependenciesPanel({ jobId }: { jobId: string }) {
                 <a
                   key={dep.job_id}
                   href={`/jobs/${dep.job_id}`}
-                  className="hover:bg-muted/80 inline-flex items-center gap-1 rounded bg-muted px-2 py-1 font-mono text-xs"
+                  className="inline-flex items-center gap-1 rounded bg-muted px-2 py-1 font-mono text-xs"
                 >
                   {formatJobId(dep.job_id, 8)}
                   <JobStatusBadge status={dep.status as Job['status']} size="sm" />
@@ -299,12 +314,15 @@ function JobDependenciesPanel({ jobId }: { jobId: string }) {
         <div className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">All dependencies met:</span>
           {data.dependencies_met ? (
-            <Badge variant="outline" className="border-emerald-500/50 text-emerald-600">
+            <Badge variant="outline" className="text-status-completed-foreground">
               <CheckCircle className="mr-1 h-3 w-3" />
               Yes
             </Badge>
           ) : (
-            <Badge variant="outline" className="border-amber-500/50 text-amber-600">
+            <Badge
+              variant="outline"
+              className="border-status-warning text-status-warning-foreground"
+            >
               <Clock className="mr-1 h-3 w-3" />
               Waiting
             </Badge>
@@ -317,19 +335,22 @@ function JobDependenciesPanel({ jobId }: { jobId: string }) {
 
 function JobDetailsContent({ jobId }: JobDetailsContentProps) {
   const queryClient = useQueryClient();
-  const [newPriority, setNewPriority] = useState<number | null>(null);
+  // What is typed; null shows the job's own priority.
+  const [newPriority, setNewPriority] = useState<string | null>(null);
   const [showCancelDialog, setShowCancelDialog] = useState(false);
 
   const {
     data: job,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
     isFetching,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.jobs.detail(jobId),
     queryFn: () => jobsAPI.get(jobId),
     refetchInterval: (query) => {
+      if (isNotFoundAnswer(query.state.error)) return false;
       const jobData = query.state.data as Job | undefined;
       if (!jobData) return 5000;
       if (['completed', 'failed', 'cancelled', 'deadletter'].includes(jobData.status)) {
@@ -338,6 +359,13 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
       // With SSE connected, poll less frequently as backup
       return sseConnected ? 30000 : jobData.status === 'processing' ? 3000 : 10000;
     },
+  });
+
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: job,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
 
   // SSE for real-time updates (only for non-terminal states)
@@ -349,7 +377,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
     error: sseError,
     reconnect: sseReconnect,
   } = useJobSSE(jobId, {
-    enabled: !isTerminalState,
+    enabled: job !== undefined && !isTerminalState,
     onEvent: (event) => {
       // Refetch job data when we receive an update
       if (
@@ -409,18 +437,19 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
 
   const canRetry = job?.status === 'failed' || job?.status === 'deadletter';
   const canCancel = job?.status === 'pending' || job?.status === 'scheduled';
+  const wantedPriority = newPriority === null ? null : parsePriority(newPriority);
   const canBoostPriority = job?.status === 'pending' || job?.status === 'scheduled';
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
+      <div className="stack-y-6">
         <Skeleton className="h-20 w-full" />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div className="space-y-6 lg:col-span-2">
+          <div className="stack-y-6 lg:col-span-2">
             <Skeleton className="h-64 w-full" />
             <Skeleton className="h-48 w-full" />
           </div>
-          <div className="space-y-6">
+          <div className="stack-y-6">
             <Skeleton className="h-48 w-full" />
             <Skeleton className="h-32 w-full" />
           </div>
@@ -429,18 +458,18 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
     );
   }
 
-  if (error || !job) {
+  if (loadError || !job) {
     return (
       <InlineError
         title="Failed to load job"
-        error={error || 'Job not found'}
+        error={loadError || 'Job not found'}
         onRetry={() => refetch()}
       />
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <PageHeader
         title="Job Details"
         backHref="/jobs"
@@ -456,7 +485,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
               />
             )}
             <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
             {canRetry && (
@@ -466,9 +495,9 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                 disabled={retryMutation.isPending}
               >
                 {retryMutation.isPending ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <RefreshCw className="mr-2 h-4 w-4" />
+                  <RefreshCw className="h-4 w-4" />
                 )}
                 Retry
               </Button>
@@ -480,7 +509,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                 onClick={() => setShowCancelDialog(true)}
                 disabled={cancelMutation.isPending}
               >
-                <XCircle className="mr-2 h-4 w-4" />
+                <XCircle className="h-4 w-4" />
                 Cancel
               </Button>
             )}
@@ -493,8 +522,12 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
         </div>
       </PageHeader>
 
+      <RefreshFailed error={refreshError} />
+
+      <JobLifeline job={job} />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
+        <div className="stack-y-6 lg:col-span-2">
           {/* Overview Card */}
           <Card>
             <CardHeader>
@@ -502,28 +535,30 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-                <div className="bg-muted/50 rounded-lg p-3">
+                <div>
                   <p className="text-xs font-medium text-muted-foreground">Status</p>
                   <div className="mt-1">
                     <JobStatusBadge status={job.status} />
                   </div>
                 </div>
-                <div className="bg-muted/50 rounded-lg p-3">
+                <div>
                   <p className="text-xs font-medium text-muted-foreground">Queue</p>
                   <Badge variant="outline" className="mt-1">
                     {job.queue}
                   </Badge>
                 </div>
-                <div className="bg-muted/50 rounded-lg p-3">
-                  <p className="text-xs font-medium text-muted-foreground">Job Type</p>
-                  <p className="mt-1 text-sm font-medium">{job.job_type || 'N/A'}</p>
-                </div>
-                <div className="bg-muted/50 rounded-lg p-3">
+                {job.job_type && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground">Job Type</p>
+                    <p className="mt-1 text-sm font-medium">{job.job_type}</p>
+                  </div>
+                )}
+                <div>
                   <p className="text-xs font-medium text-muted-foreground">Priority</p>
                   <p className="mt-1 text-lg font-semibold">{job.priority}</p>
                 </div>
-                <div className="bg-muted/50 rounded-lg p-3">
-                  <p className="text-xs font-medium text-muted-foreground">Attempt</p>
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground">Retries</p>
                   <p className="mt-1 text-lg font-semibold">
                     {job.attempt}{' '}
                     <span className="text-sm font-normal text-muted-foreground">
@@ -531,14 +566,14 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                     </span>
                   </p>
                 </div>
-                <div className="bg-muted/50 rounded-lg p-3">
-                  <p className="text-xs font-medium text-muted-foreground">Timeout</p>
-                  <p className="mt-1 text-sm font-medium">
-                    {job.timeout_ms ? `${Math.round(job.timeout_ms / 1000)}s` : 'N/A'}
-                  </p>
-                </div>
+                {!!job.timeout_ms && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground">Timeout</p>
+                    <p className="mt-1 text-sm font-medium">{formatTimeout(job.timeout_ms)}</p>
+                  </div>
+                )}
                 {job.workflow_id && (
-                  <div className="bg-muted/50 col-span-2 rounded-lg p-3">
+                  <div className="col-span-2">
                     <p className="text-xs font-medium text-muted-foreground">Workflow ID</p>
                     <a
                       href={`/workflows/${job.workflow_id}`}
@@ -561,19 +596,16 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
               >
-                <Card className="border-destructive/50">
+                <Card>
                   <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-destructive">
-                      <AlertCircle className="h-5 w-5" />
-                      Error Details
-                    </CardTitle>
+                    <CardTitle className="text-status-failed-text">Error Details</CardTitle>
                   </CardHeader>
-                  <CardContent className="space-y-3">
-                    <div className="bg-destructive/5 rounded-lg p-3">
+                  <CardContent className="stack-y-3">
+                    <div>
                       <p className="text-xs font-medium text-muted-foreground">Type</p>
                       <p className="mt-1 font-mono text-sm font-medium">{job.error.type}</p>
                     </div>
-                    <div className="bg-destructive/5 rounded-lg p-3">
+                    <div>
                       <p className="text-xs font-medium text-muted-foreground">Message</p>
                       <p className="mt-1 text-sm font-medium">{job.error.message}</p>
                     </div>
@@ -582,7 +614,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                         <p className="mb-2 text-xs font-medium text-muted-foreground">
                           Stack Trace
                         </p>
-                        <pre className="bg-muted/30 overflow-x-auto rounded-lg border p-3 text-xs">
+                        <pre className="overflow-x-auto rounded-lg border p-3 text-xs">
                           <code className="font-mono">{job.error.stack}</code>
                         </pre>
                       </div>
@@ -607,10 +639,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
           {job.result != null && (
             <Card>
               <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-emerald-600">
-                  <CheckCircle className="h-5 w-5" />
-                  Result
-                </CardTitle>
+                <CardTitle>Result</CardTitle>
               </CardHeader>
               <CardContent>
                 <JsonDisplay data={job.result} title="Result" />
@@ -631,7 +660,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
           )}
         </div>
 
-        <div className="space-y-6">
+        <div className="stack-y-6">
           {/* Timeline */}
           <Card>
             <CardHeader>
@@ -650,37 +679,43 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
             <CardHeader>
               <CardTitle>Actions</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="stack-y-3">
               {canBoostPriority && (
-                <div className="space-y-2 border-b pb-3">
+                <div className="stack-y-2 border-b pb-3">
                   <p className="text-sm font-medium">Boost Priority</p>
                   <div className="flex gap-2">
                     <Input
                       type="number"
-                      min={-100}
-                      max={100}
-                      value={newPriority ?? job?.priority ?? 0}
-                      onChange={(e) => setNewPriority(parseInt(e.target.value) || 0)}
+                      aria-label="New priority"
+                      min={PRIORITY_MIN}
+                      max={PRIORITY_MAX}
+                      value={newPriority ?? job.priority}
+                      onChange={(e) => setNewPriority(e.target.value)}
                       className="w-20"
                     />
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        if (newPriority !== null && newPriority !== job?.priority) {
-                          boostPriorityMutation.mutate(newPriority);
-                        }
+                        if (wantedPriority !== null) boostPriorityMutation.mutate(wantedPriority);
                       }}
-                      disabled={boostPriorityMutation.isPending || newPriority === job?.priority}
+                      disabled={
+                        boostPriorityMutation.isPending ||
+                        wantedPriority === null ||
+                        wantedPriority === job.priority
+                      }
                     >
                       {boostPriorityMutation.isPending ? (
-                        <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <ArrowUp className="mr-1 h-4 w-4" />
+                        <ArrowUp className="h-4 w-4" />
                       )}
                       Update
                     </Button>
                   </div>
+                  {newPriority !== null && wantedPriority === null && (
+                    <p className="text-xs text-muted-foreground">{PRIORITY_ERROR}</p>
+                  )}
                 </div>
               )}
               {canRetry && (
@@ -690,7 +725,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                   onClick={() => retryMutation.mutate()}
                   disabled={retryMutation.isPending}
                 >
-                  <RefreshCw className="mr-2 h-4 w-4" />
+                  <RefreshCw className="h-4 w-4" />
                   Retry Job
                 </Button>
               )}
@@ -701,7 +736,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
                   onClick={() => setShowCancelDialog(true)}
                   disabled={cancelMutation.isPending}
                 >
-                  <XCircle className="mr-2 h-4 w-4" />
+                  <XCircle className="h-4 w-4" />
                   Cancel Job
                 </Button>
               )}

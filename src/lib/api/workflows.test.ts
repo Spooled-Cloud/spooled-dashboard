@@ -17,6 +17,7 @@ import {
   workflowListPollInterval,
   workflowPollInterval,
   workflowProgressCounts,
+  WORKFLOW_LIST_POLL_MS,
   WORKFLOW_POLL_MS,
 } from './workflows';
 import type { WorkflowDependency, Job } from '@/lib/types';
@@ -81,9 +82,9 @@ describe('toBackendWorkflowJob', () => {
 describe('workflowsAPI', () => {
   describe('list', () => {
     it('should fetch workflows list', async () => {
-      const result = await workflowsAPI.list();
-      expect(result).toBeDefined();
-      expect(Array.isArray(result)).toBe(true);
+      const result = await workflowsAPI.listPage();
+      expect(result.workflows.length).toBeGreaterThan(0);
+      expect(result.hasMore).toBe(false);
     });
   });
 
@@ -111,7 +112,6 @@ describe('workflowsAPI', () => {
             payload: {},
             timeout_ms: 30000,
             depends_on: [],
-            dependency_type: 'success',
           },
         ],
       });
@@ -207,42 +207,42 @@ describe('withPayloadJobType', () => {
 describe('getWorkflowStatusInfo', () => {
   it('should return correct info for pending status', () => {
     const info = getWorkflowStatusInfo('pending');
-    expect(info.color).toBe('text-gray-600');
+    expect(info.color).toBe('text-status-offline-foreground');
     expect(info.bgColor).toBe('bg-gray-100');
     expect(info.label).toBe('Pending');
   });
 
   it('should return correct info for running status', () => {
     const info = getWorkflowStatusInfo('running');
-    expect(info.color).toBe('text-blue-600');
+    expect(info.color).toBe('text-status-scheduled-foreground');
     expect(info.bgColor).toBe('bg-blue-100');
     expect(info.label).toBe('Running');
   });
 
   it('should return correct info for completed status', () => {
     const info = getWorkflowStatusInfo('completed');
-    expect(info.color).toBe('text-green-600');
+    expect(info.color).toBe('text-status-completed-foreground');
     expect(info.bgColor).toBe('bg-green-100');
     expect(info.label).toBe('Completed');
   });
 
   it('should return correct info for failed status', () => {
     const info = getWorkflowStatusInfo('failed');
-    expect(info.color).toBe('text-red-600');
+    expect(info.color).toBe('text-status-failed-text');
     expect(info.bgColor).toBe('bg-red-100');
     expect(info.label).toBe('Failed');
   });
 
   it('should return correct info for cancelled status', () => {
     const info = getWorkflowStatusInfo('cancelled');
-    expect(info.color).toBe('text-orange-600');
+    expect(info.color).toBe('text-status-canceled-foreground');
     expect(info.bgColor).toBe('bg-orange-100');
     expect(info.label).toBe('Cancelled');
   });
 
   it('should return default info for unknown status', () => {
     const info = getWorkflowStatusInfo('unknown' as never);
-    expect(info.color).toBe('text-gray-600');
+    expect(info.color).toBe('text-status-offline-foreground');
     expect(info.bgColor).toBe('bg-gray-100');
     expect(info.label).toBe('unknown');
   });
@@ -403,7 +403,7 @@ describe('workflow polling', () => {
 
   it('polls the list only while some row is still pending or running', () => {
     expect(workflowListPollInterval([{ status: 'completed' }, { status: 'pending' }])).toBe(
-      WORKFLOW_POLL_MS
+      WORKFLOW_LIST_POLL_MS
     );
     expect(workflowListPollInterval([{ status: 'completed' }, { status: 'cancelled' }])).toBe(
       false

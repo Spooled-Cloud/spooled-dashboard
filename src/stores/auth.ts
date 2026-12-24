@@ -2,19 +2,20 @@
  * Authentication Store
  *
  * Manages user authentication state including:
- * - Access and refresh tokens
+ * - The access token
  * - Organization context
  * - Login/logout operations
+ * - The session that all tabs of the browser share
  *
  * Note: This system uses API keys for authentication, not email/password.
  * The "user" is really the API key context (org + key ID).
  *
  * SECURITY:
  * - Access tokens (short-lived, typically 24h) are persisted in localStorage
- * - Refresh tokens are stored in memory only, NOT in localStorage
- * - This means users stay logged in for the access token duration
- * - But need to re-login after the access token expires (more secure than
- *   storing long-lived refresh tokens in XSS-vulnerable localStorage)
+ * - The refresh token of the login response is dropped. It must not be kept in
+ *   XSS-vulnerable storage, and memory does not survive the page load that follows a login
+ * - Users stay logged in for the access token duration and sign in again after it;
+ *   SessionExpiryNotice says so ahead of time
  */
 
 import { create } from 'zustand';
@@ -25,6 +26,17 @@ import { loadRuntimeConfig } from '@/lib/config/runtime';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import { clearStoredTimeseries, timeseriesStorageKey } from '@/lib/hooks/timeseries-storage';
 import { rememberReturnPath } from './return-path';
+import {
+  createSessionStorage,
+  readStoredSession,
+  replacingStoredSession,
+  SESSION_STORAGE_KEY,
+} from './session-storage';
+
+/** How long the stored user and organization (name, plan, queues of the key) are trusted. */
+const CONTEXT_MAX_AGE_MS = 5 * 60 * 1000;
+/** Signing out waits this long for the server to end the session. */
+const LOGOUT_TIMEOUT_MS = 5000;
 
 /**
  * The organization as persisted in localStorage. `settings` carries the inbound webhook
@@ -50,8 +62,9 @@ interface AuthState {
   // State
   user: CurrentUser | null;
   accessToken: string | null;
-  refreshToken: string | null;
   expiresAt: number | null;
+  /** When `user` and `currentOrganization` were last loaded from the API. */
+  contextLoadedAt: number | null;
   organizations: Organization[];
   currentOrganization: Organization | null;
   isLoading: boolean;
@@ -62,8 +75,11 @@ interface AuthState {
   clearAuth: () => void;
   setUser: (user: CurrentUser) => void;
   fetchCurrentUser: () => Promise<void>;
-  switchOrganization: (orgId: string) => Promise<void>;
-  refreshTokens: () => Promise<void>;
+  /**
+   * The API refused this tab's token. Resolves when the tab has taken over a newer session of
+   * the same organization, so the request can be sent again; rejects when the session is over.
+   */
+  recoverSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -73,8 +89,8 @@ export const useAuthStore = create<AuthState>()(
       // Initial state
       user: null,
       accessToken: null,
-      refreshToken: null,
       expiresAt: null,
+      contextLoadedAt: null,
       organizations: [],
       currentOrganization: null,
       isLoading: true,
@@ -85,32 +101,40 @@ export const useAuthStore = create<AuthState>()(
       // organization in this same update, or persist keeps org A's name next to
       // org B's token and the next page skips fetchCurrentUser while both are set.
       setAuth: (data: LoginResponse) => {
-        set({
-          accessToken: data.access_token,
-          refreshToken: data.refresh_token,
-          expiresAt: Date.now() + data.expires_in * 1000,
-          isAuthenticated: true,
-          isLoading: false,
-          user: null,
-          organizations: [],
-          currentOrganization: null,
-        });
+        replacingStoredSession(() =>
+          set({
+            accessToken: data.access_token,
+            expiresAt: Date.now() + data.expires_in * 1000,
+            contextLoadedAt: null,
+            isAuthenticated: true,
+            isLoading: false,
+            user: null,
+            organizations: [],
+            currentOrganization: null,
+          })
+        );
         return get().fetchCurrentUser();
       },
 
       // Clear authentication
       clearAuth: () => {
         // The trend history belongs to the session's org/user: drop it with the session.
-        const { user, currentOrganization } = get();
+        // It clears the history of every session, so not while another tab holds a newer one.
+        const { user, currentOrganization, accessToken } = get();
         const orgId = currentOrganization?.id ?? user?.organization_id;
-        clearStoredTimeseries(
-          orgId && user?.api_key_id ? timeseriesStorageKey(orgId, user.api_key_id) : null
-        );
+        // Every end of a session comes through here, and only here it is known whose page this is.
+        if (orgId) rememberReturnPath(orgId);
+        const stored = readStoredSession().accessToken;
+        if (!stored || stored === accessToken) {
+          clearStoredTimeseries(
+            orgId && user?.api_key_id ? timeseriesStorageKey(orgId, user.api_key_id) : null
+          );
+        }
         set({
           user: null,
           accessToken: null,
-          refreshToken: null,
           expiresAt: null,
+          contextLoadedAt: null,
           organizations: [],
           currentOrganization: null,
           isAuthenticated: false,
@@ -125,8 +149,11 @@ export const useAuthStore = create<AuthState>()(
 
       // Fetch current user info from /auth/me and organization details
       fetchCurrentUser: async () => {
+        // The answers belong to the session that asked: another tab may have replaced it since.
+        const token = get().accessToken;
         try {
           const user = await apiClient.get<CurrentUser>(API_ENDPOINTS.AUTH.ME);
+          if (get().accessToken !== token) return;
           set({ user });
 
           // Also fetch organization details if we have an organization_id
@@ -135,7 +162,12 @@ export const useAuthStore = create<AuthState>()(
               const org = await apiClient.get<Organization>(
                 API_ENDPOINTS.ORGANIZATIONS.GET(user.organization_id)
               );
-              set({ currentOrganization: org, organizations: [org] });
+              if (get().accessToken !== token) return;
+              set({
+                currentOrganization: org,
+                organizations: [org],
+                contextLoadedAt: Date.now(),
+              });
             } catch (orgError) {
               console.warn('Failed to fetch organization details:', orgError);
             }
@@ -146,53 +178,21 @@ export const useAuthStore = create<AuthState>()(
         }
       },
 
-      // Switch organization context
-      switchOrganization: async (orgId: string) => {
-        const org = get().organizations.find((o) => o.id === orgId);
-        if (org) {
-          set({ currentOrganization: org });
-        }
-      },
-
-      // Refresh access token
-      refreshTokens: async () => {
-        const { refreshToken } = get();
-        if (!refreshToken) {
-          get().clearAuth();
-          return;
-        }
-
-        try {
-          const response = await apiClient.post<{
-            access_token: string;
-            token_type: string;
-            expires_in: number;
-          }>(API_ENDPOINTS.AUTH.REFRESH, { refresh_token: refreshToken }, { skipAuth: true });
-          set({
-            accessToken: response.access_token,
-            expiresAt: Date.now() + response.expires_in * 1000,
-          });
-        } catch {
-          // Remember where the user was before the state is cleared and the page leaves
-          rememberReturnPath();
-          get().clearAuth();
-          // Redirect to login
-          if (typeof window !== 'undefined') {
-            window.location.href = '/';
-          }
-        }
+      recoverSession: async () => {
+        const outcome = followStoredSession();
+        if (outcome === 'taken-over') return;
+        if (outcome === 'unchanged') endSession();
+        throw new Error('The session has ended');
       },
 
       // Logout
       logout: async () => {
         try {
-          // Send the refresh token too so the backend can blacklist it —
-          // otherwise the session survives logout via /auth/refresh.
-          const { refreshToken } = get();
-          await apiClient.post(
-            API_ENDPOINTS.AUTH.LOGOUT,
-            refreshToken ? { refresh_token: refreshToken } : undefined
-          );
+          // The backend ends the whole login session, its refresh token included. A server
+          // that does not answer must not keep the user signed in here.
+          await apiClient.post(API_ENDPOINTS.AUTH.LOGOUT, undefined, {
+            timeoutMs: LOGOUT_TIMEOUT_MS,
+          });
         } catch {
           // Silently ignore logout errors - we clear local state regardless
         } finally {
@@ -204,17 +204,31 @@ export const useAuthStore = create<AuthState>()(
       },
     }),
     {
-      name: 'auth-storage',
+      name: SESSION_STORAGE_KEY,
+      storage: createSessionStorage(),
       // Persist accessToken (short-lived) and organization context
-      // refreshToken is intentionally NOT persisted for security (XSS protection)
-      // Users will need to re-login after the access token expires (typically 24h)
       partialize: (state) => ({
         accessToken: state.accessToken,
         expiresAt: state.expiresAt,
+        contextLoadedAt: state.contextLoadedAt,
         isAuthenticated: state.isAuthenticated,
         currentOrganization: toPersistedOrganization(state.currentOrganization),
         user: state.user,
       }),
+      // Reading the storage again (another tab changed it) must not lose what is only in memory.
+      merge: (persisted, current) => {
+        const stored = (persisted ?? {}) as Partial<AuthState>;
+        const merged = { ...current, ...stored };
+        const known = current.currentOrganization;
+        const org = stored.currentOrganization;
+        if (known && org?.id === known.id) {
+          merged.currentOrganization = { ...known, ...org, settings: known.settings };
+        } else if (known && !org && stored.user?.organization_id === known.id) {
+          // The other tab has loaded its user, but not yet the organization
+          merged.currentOrganization = known;
+        }
+        return merged;
+      },
       // v1: stop persisting organization settings (webhook token) and billing_email.
       // Returning from migrate makes zustand rewrite the stored value right away, which
       // scrubs copies written by older versions.
@@ -230,24 +244,58 @@ export const useAuthStore = create<AuthState>()(
   )
 );
 
+/** The login page has nothing to lead away from, but a form that somebody may be filling in. */
+function isLoginPage(): boolean {
+  return window.location.pathname === '/';
+}
+
+/** End this tab's session and go to the login page, which leads back here. */
+function endSession(): void {
+  useAuthStore.getState().clearAuth();
+  if (!isLoginPage()) window.location.href = '/';
+}
+
+/**
+ * Bring this tab in line with the stored session after another tab changed it.
+ * - `unchanged`: the stored session is this tab's own, or not usable (yet).
+ * - `taken-over`: a newer sign-in to the same organization; the page stays as it is.
+ * - `left`: signed out elsewhere, or signed in to another organization. The page on screen
+ *   belongs to neither, so it is replaced: nobody should act on one organization while the
+ *   next click opens another.
+ */
+function followStoredSession(): 'unchanged' | 'taken-over' | 'left' {
+  const { accessToken, currentOrganization, user } = useAuthStore.getState();
+  if (!accessToken) return 'unchanged';
+  const stored = readStoredSession();
+  if (stored.accessToken === accessToken) return 'unchanged';
+  if (!stored.accessToken) {
+    endSession();
+    return 'left';
+  }
+  if (stored.expiresAt !== null && Date.now() > stored.expiresAt) return 'unchanged';
+  // The other tab is still loading its organization; its next write brings us here again.
+  if (!stored.organizationId) return 'unchanged';
+  const ownOrganizationId = currentOrganization?.id ?? user?.organization_id;
+  if (stored.organizationId === ownOrganizationId || isLoginPage()) {
+    void useAuthStore.persist.rehydrate();
+    return 'taken-over';
+  }
+  window.location.href = '/dashboard';
+  return 'left';
+}
+
 // Initialize API client with auth store
 if (typeof window !== 'undefined') {
   apiClient.setTokenGetter(() => useAuthStore.getState().accessToken);
-  apiClient.setOrgIdGetter(() => useAuthStore.getState().currentOrganization?.id || null);
-  apiClient.setRefreshHandler(() => useAuthStore.getState().refreshTokens());
+  apiClient.setSessionRecovery(() => useAuthStore.getState().recoverSession());
 
   // Check if token is expired and clear auth if so
   function checkTokenExpiration() {
-    const state = useAuthStore.getState();
-    if (state.accessToken && state.expiresAt) {
-      if (Date.now() > state.expiresAt) {
-        console.warn('Token expired, clearing auth');
-        rememberReturnPath();
-        useAuthStore.getState().clearAuth();
-        // Redirect to login
-        window.location.href = '/';
-      }
-    }
+    const { accessToken, expiresAt } = useAuthStore.getState();
+    if (!accessToken || !expiresAt || Date.now() <= expiresAt) return;
+    if (followStoredSession() !== 'unchanged') return;
+    console.warn('Token expired, clearing auth');
+    endSession();
   }
 
   // After rehydration, check if token is still valid. localStorage hydration is
@@ -265,15 +313,17 @@ if (typeof window !== 'undefined') {
         return;
       }
 
-      // We have a valid token. If user/organization context wasn't restored
-      // (older login before this code shipped, prior fetch failed, or storage
-      // was partially cleared), fetch it now so pages like /settings/organization
-      // don't get stuck on "No organization selected".
+      // We have a valid token. If user/organization context wasn't restored (prior fetch
+      // failed, or storage was partially cleared), fetch it now so pages like
+      // /settings/organization don't get stuck on "No organization selected". Fetch it as
+      // well when it is old: the plan, the name and the queues of the key change while a
+      // session runs. Not on every page load, which would cost two requests each time.
       //
       // Wait for the runtime config first: until /api/config answers, the API client only
       // knows the hosted default host, and this request carries the session token. If
       // the config cannot be loaded (hosted dashboards refuse to guess a host), skip it.
-      if (!state.user || !state.currentOrganization) {
+      const contextAge = Date.now() - (state.contextLoadedAt ?? 0);
+      if (!state.user || !state.currentOrganization || contextAge > CONTEXT_MAX_AGE_MS) {
         loadRuntimeConfig()
           .then(() => useAuthStore.getState().fetchCurrentUser())
           .catch(() => {});
@@ -290,9 +340,22 @@ if (typeof window !== 'undefined') {
   // Periodically check token expiration (every minute)
   setInterval(checkTokenExpiration, 60 * 1000);
 
-  // Also check on visibility change (when user comes back to tab)
+  // Another tab signed in, signed out or renamed the organization. `key` is null when the
+  // whole storage was cleared.
+  window.addEventListener('storage', (event) => {
+    if (event.key !== SESSION_STORAGE_KEY && event.key !== null) return;
+    const own = useAuthStore.getState().accessToken;
+    if (own && readStoredSession().accessToken === own) {
+      void useAuthStore.persist.rehydrate();
+      return;
+    }
+    followStoredSession();
+  });
+
+  // Also check on visibility change (when user comes back to tab): a tab the browser had
+  // frozen gets neither the timer nor the storage event.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible' && followStoredSession() === 'unchanged') {
       checkTokenExpiration();
     }
   });

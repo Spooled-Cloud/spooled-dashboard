@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   formatRelativeTime,
   formatDuration,
+  formatTimeout,
   formatNumber,
   formatBytes,
   formatPercentage,
@@ -143,5 +144,20 @@ describe('formatJobId', () => {
   it('should respect custom length parameter', () => {
     expect(formatJobId('123456789', 4)).toBe('1234...');
     expect(formatJobId('abcdefghij', 10)).toBe('abcdefghij');
+  });
+});
+
+describe('formatTimeout', () => {
+  it.each([
+    [0, '0 ms'],
+    [250, '250 ms'],
+    [1500, '1 s 500 ms'],
+    [45000, '45 s'],
+    [90000, '1 min 30 s'],
+    [300000, '5 min'],
+    [3600000, '1 h'],
+    [5400000, '1 h 30 min'],
+  ])('writes %d ms as %s', (ms, text) => {
+    expect(formatTimeout(ms)).toBe(text);
   });
 });

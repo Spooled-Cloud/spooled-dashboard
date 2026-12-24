@@ -160,3 +160,14 @@ describe('middleware http -> https redirect', () => {
     expect(next).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('paths that have no page', () => {
+  it.each(['/dlq', '/dlq/'])('%s leads to the page, with the security headers', async (path) => {
+    const { response, next } = run(path, { host: 'localhost:4321' });
+    const answer = await response;
+    expect(answer.status).toBe(302);
+    expect(answer.headers.get('Location')).toBe('/jobs/dlq');
+    expect(answer.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(next).not.toHaveBeenCalled();
+  });
+});

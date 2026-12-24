@@ -5,28 +5,10 @@
  * This middleware covers the Astro Node standalone server used in production.
  */
 import { defineMiddleware } from 'astro:middleware';
+import { LEGACY_ROUTE_REDIRECTS } from './lib/legacy-redirects';
+import { SECURITY_HEADERS, contentSecurityPolicy } from './lib/config/security-headers';
 import { resolveHttpsRedirect, trustForwardedHostFromEnv } from './lib/utils/https-redirect';
-
-const SECURITY_HEADERS: Record<string, string> = {
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Permissions-Policy':
-    'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
-  'Cross-Origin-Opener-Policy': 'same-origin',
-  'Content-Security-Policy-Report-Only': [
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob: https:",
-    "connect-src 'self' https: wss: http://localhost:* ws://localhost:* https://*.ingest.sentry.io",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "object-src 'none'",
-  ].join('; '),
-};
+import { readRuntimeConfig } from './pages/api/config';
 
 export const onRequest = defineMiddleware(async (context, next) => {
   // Plain HTTP behind the TLS-terminating proxy: send the client to the same host over HTTPS.
@@ -49,7 +31,13 @@ export const onRequest = defineMiddleware(async (context, next) => {
     });
   }
 
-  const response = await next();
+  // Answered here, not in the `redirects` of astro.config.mjs: those leave without the headers below.
+  const path = new URL(context.request.url).pathname.replace(/(.)\/$/, '$1');
+  const legacy = Object.entries(LEGACY_ROUTE_REDIRECTS).find(([from]) => from === path)?.[1];
+
+  const response = legacy
+    ? new Response(null, { status: legacy.status, headers: { Location: legacy.destination } })
+    : await next();
 
   // Clone headers so we can mutate even if the response is immutable
   const headers = new Headers(response.headers);
@@ -64,7 +52,18 @@ export const onRequest = defineMiddleware(async (context, next) => {
     headers.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
   }
 
-  return new Response(response.body, {
+  // `astro dev` adds inline scripts and a websocket of its own: the policy is for the built app.
+  // A proxy in front that sends a policy keeps it.
+  let body: BodyInit | null = response.body;
+  if (!import.meta.env.DEV && !headers.has('Content-Security-Policy')) {
+    const isPage = headers.get('Content-Type')?.includes('text/html') ?? false;
+    // The pages are light shells: reading one costs less than what it loads next.
+    const html = isPage ? await response.text() : '';
+    if (isPage) body = html;
+    headers.set('Content-Security-Policy', contentSecurityPolicy(readRuntimeConfig(), html));
+  }
+
+  return new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers,

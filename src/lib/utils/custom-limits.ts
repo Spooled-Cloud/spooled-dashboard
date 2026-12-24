@@ -29,7 +29,27 @@ export function limitToFormValue(key: string, value: unknown): string {
   return typeof value === 'number' ? String(value) : '';
 }
 
+/** The number an operator typed, or null for anything that is not a whole number from 0 up. */
+function parseLimit(raw: string): number | null {
+  const num = Number(raw);
+  return raw !== '' && Number.isSafeInteger(num) && num >= 0 ? num : null;
+}
+
+/** Keys that were edited to something the backend cannot store: `-5`, `1.5`, `ten`. */
+export function invalidLimitKeys(
+  initial: Record<string, string>,
+  edited: Record<string, string>
+): string[] {
+  return Object.keys(edited).filter((key) => {
+    const value = edited[key].trim();
+    if (edited[key] === (initial[key] ?? '') || value === '' || value === UNLIMITED) return false;
+    return parseLimit(value) === null;
+  });
+}
+
 /**
+ * Leaves out what `invalidLimitKeys` names: check that first.
+ *
  * @param existing the org's current custom_limits (may be null)
  * @param initial  what the form fields held when the dialog opened (key -> string)
  * @param edited   what the form fields hold now (key -> string)
@@ -55,10 +75,8 @@ export function mergeCustomLimits(
       if (UNLIMITED_CAPABLE_KEYS.includes(key)) result[key] = -1;
       continue;
     }
-    const num = parseInt(value, 10);
-    if (!isNaN(num) && num >= 0) {
-      result[key] = num;
-    }
+    const num = parseLimit(value);
+    if (num !== null) result[key] = num;
   }
 
   return Object.keys(result).length === 0 ? null : (result as CustomLimits);

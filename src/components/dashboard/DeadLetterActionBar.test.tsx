@@ -136,7 +136,7 @@ describe('DeadLetterActionBar', () => {
     server.use(dashboardWithDeadLetter(0));
     render(<DeadLetterActionBar />);
 
-    await screen.findByText('Dead-letter queue');
+    await screen.findByText(/in the dead-letter queue/);
     expect(screen.queryByRole('button', { name: /retry all/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^purge$/i })).not.toBeInTheDocument();
   });

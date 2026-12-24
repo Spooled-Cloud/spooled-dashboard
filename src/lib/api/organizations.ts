@@ -6,16 +6,6 @@ import { apiClient } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import type { Organization } from '@/lib/types';
 
-export interface OrganizationMember {
-  id: string;
-  user_id: string;
-  email: string;
-  name: string;
-  role: 'owner' | 'admin' | 'member';
-  joined_at: string;
-  invited_by?: string;
-}
-
 export interface UpdateOrganizationRequest {
   name?: string;
   /**
@@ -25,11 +15,6 @@ export interface UpdateOrganizationRequest {
    */
   description?: string;
   billing_email?: string;
-}
-
-export interface InviteMemberRequest {
-  email: string;
-  role: 'admin' | 'member';
 }
 
 export interface CreateOrganizationRequest {
@@ -189,30 +174,6 @@ export const organizationsAPI = {
    */
   delete: (id: string): Promise<void> => {
     return apiClient.delete<void>(API_ENDPOINTS.ORGANIZATIONS.DELETE(id));
-  },
-
-  /**
-   * GET /api/v1/organizations/{id}/members
-   * Get organization members
-   */
-  getMembers: (id: string): Promise<OrganizationMember[]> => {
-    return apiClient.get<OrganizationMember[]>(API_ENDPOINTS.ORGANIZATIONS.MEMBERS(id));
-  },
-
-  /**
-   * POST /api/v1/organizations/{id}/members
-   * Invite a new member
-   */
-  inviteMember: (id: string, data: InviteMemberRequest): Promise<OrganizationMember> => {
-    return apiClient.post<OrganizationMember>(API_ENDPOINTS.ORGANIZATIONS.INVITE(id), data);
-  },
-
-  /**
-   * DELETE /api/v1/organizations/{id}/members/{userId}
-   * Remove a member
-   */
-  removeMember: (orgId: string, userId: string): Promise<void> => {
-    return apiClient.delete<void>(`${API_ENDPOINTS.ORGANIZATIONS.MEMBERS(orgId)}/${userId}`);
   },
 
   /**

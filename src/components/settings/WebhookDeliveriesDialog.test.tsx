@@ -162,4 +162,36 @@ describe('WebhookDeliveriesDialog retry', () => {
     expect(exhausted).toHaveAttribute('title', expect.stringContaining('10 attempts'));
     expect(last).toBeEnabled();
   });
+
+  it('shows what the endpoint answered', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/v1/outgoing-webhooks/:id/deliveries`, () =>
+        HttpResponse.json([{ ...failedDelivery('d-1', 5), response_body: 'invalid_token' }])
+      )
+    );
+    render(<WebhookDeliveriesDialog webhook={webhook} open onOpenChange={() => {}} />);
+    expect(await screen.findByText('invalid_token')).toBeVisible();
+  });
+
+  it('follows a pending delivery to its result', async () => {
+    let reads = 0;
+    server.use(
+      http.get(`${API_BASE}/api/v1/outgoing-webhooks/:id/deliveries`, () => {
+        reads += 1;
+        const status = reads === 1 ? 'pending' : 'success';
+        return HttpResponse.json([{ ...failedDelivery('d-1', 1), status, error: null }]);
+      })
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<WebhookDeliveriesDialog webhook={webhook} open onOpenChange={() => {}} />);
+      expect(await screen.findByText('Pending')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await screen.findByText('Success')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -3,9 +3,13 @@ import { test, expect } from '@playwright/test';
 test.describe('public surfaces', () => {
   test('login page renders and exposes api-key field', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByRole('heading', { level: 1 }).or(page.locator('h1, h2').first())).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 1 }).or(page.locator('h1, h2').first())
+    ).toBeVisible();
     // API key / secret field should exist for login
-    const secret = page.getByLabel(/api key|secret|token/i).or(page.locator('input[type="password"]').first());
+    const secret = page
+      .getByLabel(/api key|secret|token/i)
+      .or(page.locator('input[type="password"]').first());
     await expect(secret.first()).toBeVisible();
   });
 
@@ -32,7 +36,8 @@ test.describe('public surfaces', () => {
       expect(headers['x-frame-options']?.toLowerCase()).toBe('deny');
       expect(headers['referrer-policy']).toBeTruthy();
       expect(headers['permissions-policy']).toBeTruthy();
-      expect(headers['content-security-policy-report-only'] || headers['content-security-policy']).toBeTruthy();
+      expect(headers['content-security-policy']).toContain("script-src 'self'");
+      expect(headers['content-security-policy']).not.toMatch(/script-src[^;]*unsafe/);
     }
   });
 

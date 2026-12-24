@@ -2,7 +2,8 @@
  * WebSocket Connection Status Indicator
  */
 
-import { useWebSocketConnection } from '@/lib/websocket';
+import { useEffect, useState } from 'react';
+import { useWebSocketConnection, wsClient } from '@/lib/websocket';
 import { cn } from '@/lib/utils/cn';
 
 function formatSyncAge(iso: string | null): string | null {
@@ -15,15 +16,30 @@ function formatSyncAge(iso: string | null): string | null {
   return `${Math.floor(ms / 3600_000)}h ago`;
 }
 
+const AGE_REFRESH_MS = 5000;
+
+/** The age of the last event, kept current while no event arrives. */
+function useSyncAge(): string | null {
+  // Nothing on the first render, which has to match the HTML of the server.
+  const [age, setAge] = useState<string | null>(null);
+  useEffect(() => {
+    const update = () => setAge(formatSyncAge(wsClient.getLastEventAt()));
+    update();
+    const timer = setInterval(update, AGE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
+  return age;
+}
+
 export function ConnectionStatus() {
-  const { isConnected, state, lastEventAt, retry } = useWebSocketConnection();
+  const { isConnected, state, retry } = useWebSocketConnection();
 
   const statusConfig =
     state === 'live' || isConnected
       ? {
           label: 'Live',
           dotClass: 'bg-status-completed',
-          pingClass: 'bg-status-completed/75',
+          pingClass: '',
           textClass: 'text-status-completed-foreground',
           showPing: true,
           showRetry: false,
@@ -32,7 +48,7 @@ export function ConnectionStatus() {
         ? {
             label: state === 'reconnecting' ? 'Reconnecting' : 'Connecting',
             dotClass: 'bg-status-retrying',
-            pingClass: 'bg-status-retrying/75',
+            pingClass: '',
             textClass: 'text-status-retrying-foreground',
             showPing: true,
             showRetry: false,
@@ -64,7 +80,7 @@ export function ConnectionStatus() {
                 showRetry: state === 'offline' || state === 'stopped',
               };
 
-  const syncAge = formatSyncAge(lastEventAt);
+  const syncAge = useSyncAge();
 
   return (
     <div

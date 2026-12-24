@@ -1,137 +1,108 @@
-/**
- * Tests for CreateOrganizationDialog Component
- *
- * Note: Full component tests are skipped due to Radix UI Dialog portal complexity
- * in the test environment. The admin API is tested here instead.
- */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import userEvent from '@testing-library/user-event';
+import { render, screen, waitFor } from '@/test/utils';
+import { server } from '@/test/mocks/server';
+import { clearAdminKey, setAdminKey } from '@/lib/api/admin';
+import { CreateOrganizationDialog } from './CreateOrganizationDialog';
 
-import { describe, it, expect, vi } from 'vitest';
-
-// Mock the admin API
-vi.mock('@/lib/api/admin', () => ({
-  adminAPI: {
-    createOrganization: vi.fn(),
-  },
-  isAdminAuthenticated: vi.fn().mockReturnValue(true),
-  clearAdminKey: vi.fn(),
-  getAdminKey: vi.fn().mockReturnValue('test-admin-key'),
-}));
-
-import { adminAPI } from '@/lib/api/admin';
+const URL = 'https://api.spooled.cloud/api/v1/admin/organizations';
 
 describe('CreateOrganizationDialog', () => {
-  describe('Admin API Integration', () => {
-    it('should have createOrganization function', () => {
-      expect(adminAPI.createOrganization).toBeDefined();
-    });
+  let bodies: Record<string, unknown>[];
+  let onSuccess: ReturnType<typeof vi.fn<() => void>>;
 
-    it('should call createOrganization with correct parameters', async () => {
-      const mockResponse = {
-        organization: {
-          id: 'org-123',
-          name: 'Test Org',
-          slug: 'test-org',
-          plan_tier: 'free',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          billing_email: null,
-          usage: {
-            jobs_today: 0,
-            active_jobs: 0,
-            queues: 0,
-            workers: 0,
-            api_keys: 1,
+  beforeEach(() => {
+    bodies = [];
+    onSuccess = vi.fn<() => void>();
+    setAdminKey('admin-key');
+    server.use(
+      http.post(URL, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        return HttpResponse.json(
+          {
+            organization: {
+              id: 'org-9',
+              name: body.name,
+              slug: body.slug,
+              plan_tier: body.plan_tier ?? 'enterprise',
+              billing_email: null,
+              created_at: '2026-01-01T00:00:00Z',
+              updated_at: '2026-01-01T00:00:00Z',
+            },
+            api_key: {
+              id: 'key-9',
+              key: 'sp_live_only_once',
+              name: 'Initial Admin Key',
+              created_at: '2026-01-01T00:00:00Z',
+            },
           },
-        },
-        api_key: {
-          id: 'key-123',
-          key: 'sp_test_abc123',
-          name: 'Initial Admin Key',
-          created_at: new Date().toISOString(),
-        },
-      };
+          { status: 201 }
+        );
+      })
+    );
+  });
+  afterEach(() => clearAdminKey());
 
-      vi.mocked(adminAPI.createOrganization).mockResolvedValue(mockResponse);
+  async function open() {
+    const user = userEvent.setup();
+    render(<CreateOrganizationDialog onSuccess={onSuccess} />);
+    await user.click(screen.getByRole('button', { name: /create organization/i }));
+    return { user, name: await screen.findByLabelText('Organization Name') };
+  }
+  const submit = () => screen.getByRole('button', { name: 'Create Organization' });
 
-      const result = await adminAPI.createOrganization({
-        name: 'Test Org',
-        slug: 'test-org',
-        billing_email: 'test@example.com',
-        plan_tier: 'starter',
-      });
+  it('leaves the plan to the server unless one is chosen', async () => {
+    const { user, name } = await open();
+    await user.type(name, 'Acme Corp');
+    await user.click(submit());
 
-      expect(adminAPI.createOrganization).toHaveBeenCalledWith({
-        name: 'Test Org',
-        slug: 'test-org',
-        billing_email: 'test@example.com',
-        plan_tier: 'starter',
-      });
-
-      expect(result.organization.name).toBe('Test Org');
-      expect(result.api_key.key).toBe('sp_test_abc123');
-    });
-
-    it('should handle API errors', async () => {
-      vi.mocked(adminAPI.createOrganization).mockRejectedValue(
-        new Error('Organization with this slug already exists')
-      );
-
-      await expect(
-        adminAPI.createOrganization({
-          name: 'Duplicate Org',
-          slug: 'duplicate-org',
-        })
-      ).rejects.toThrow('Organization with this slug already exists');
-    });
+    expect(await screen.findByTestId('admin-created-api-key')).toHaveTextContent(
+      'sp_live_only_once'
+    );
+    expect(bodies).toEqual([{ name: 'Acme Corp', slug: 'acme-corp' }]);
+    expect(screen.getByText('enterprise')).toBeInTheDocument();
   });
 
-  describe('Slug Generation', () => {
-    it('should generate valid slug from name', () => {
-      // Test the slug generation logic
-      const generateSlug = (name: string): string => {
-        return name
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '')
-          .slice(0, 50);
-      };
-
-      expect(generateSlug('Test Corporation')).toBe('test-corporation');
-      expect(generateSlug('Acme Inc.')).toBe('acme-inc');
-      expect(generateSlug('My Awesome Company!!!')).toBe('my-awesome-company');
-      expect(generateSlug('   Spaces   ')).toBe('spaces');
-    });
+  it('makes a slug the API accepts, and keeps one that was edited', async () => {
+    const { user, name } = await open();
+    const slug = screen.getByLabelText('Slug');
+    await user.type(name, '3M');
+    expect(slug).toHaveValue('org-3m');
+    await user.clear(slug);
+    await user.type(slug, 'mmm');
+    await user.type(name, ' Company');
+    expect(slug).toHaveValue('mmm');
   });
 
-  describe('Validation', () => {
-    it('should validate slug format', () => {
-      const isValidSlug = (slug: string): boolean => {
-        if (slug.length < 3 || slug.length > 50) return false;
-        if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(slug)) return false;
-        return true;
-      };
+  it('reloads the page data however it is closed, and asks before the key is lost', async () => {
+    const { user, name } = await open();
+    await user.type(name, 'Acme Corp');
+    await user.click(submit());
+    const key = await screen.findByTestId('admin-created-api-key');
 
-      expect(isValidSlug('valid-slug')).toBe(true);
-      expect(isValidSlug('test123')).toBe(true);
-      expect(isValidSlug('a-b-c')).toBe(true);
-      expect(isValidSlug('ab')).toBe(false); // too short
-      expect(isValidSlug('-invalid')).toBe(false); // starts with hyphen
-      expect(isValidSlug('UPPERCASE')).toBe(false); // uppercase
-    });
+    await user.keyboard('{Escape}');
+    expect(key).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close without copying' }));
 
-    it('should validate plan tier', () => {
-      const validPlans = ['free', 'starter', 'pro', 'enterprise'];
+    await waitFor(() => expect(key).not.toBeInTheDocument());
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 
-      const isValidPlan = (plan: string): boolean => {
-        return validPlans.includes(plan.toLowerCase());
-      };
-
-      expect(isValidPlan('free')).toBe(true);
-      expect(isValidPlan('starter')).toBe(true);
-      expect(isValidPlan('pro')).toBe(true);
-      expect(isValidPlan('enterprise')).toBe(true);
-      expect(isValidPlan('premium')).toBe(false);
-      expect(isValidPlan('basic')).toBe(false);
-    });
+  it('shows why the API refused', async () => {
+    server.use(
+      http.post(URL, () =>
+        HttpResponse.json(
+          { code: 'CONFLICT', message: "Slug 'acme-corp' is already taken" },
+          { status: 409 }
+        )
+      )
+    );
+    const { user, name } = await open();
+    await user.type(name, 'Acme Corp');
+    await user.click(submit());
+    expect(await screen.findByText(/already taken/)).toBeInTheDocument();
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 });

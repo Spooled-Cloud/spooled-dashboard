@@ -12,9 +12,9 @@ import { test, expect, gotoApp, hasLiveEnv } from './live-session';
 test.describe('live ops flows', () => {
   test.skip(!hasLiveEnv, 'Requires SPOOLED_E2E_BASE_URL and SPOOLED_E2E_API_KEY');
 
-  test('shell shows realtime status after login', async ({ page }) => {
+  test('shell is connected to realtime after login', async ({ page }) => {
     await gotoApp(page, '/dashboard');
-    await expect(page.getByLabel(/realtime/i).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByLabel(/^Realtime Live/).first()).toBeVisible({ timeout: 20_000 });
   });
 
   test('create queue then see it on queues page', async ({ page }) => {

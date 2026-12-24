@@ -42,4 +42,29 @@ describe('return path', () => {
       expect(consumeReturnPath()).toBeNull();
     }
   });
+
+  it('does not lead into a page of the organization that was signed in before', () => {
+    setLocation('/jobs/job-of-one');
+    rememberReturnPath('org-one');
+    expect(consumeReturnPath('org-two')).toBeNull();
+
+    rememberReturnPath('org-one');
+    expect(consumeReturnPath('org-one')).toBe('/jobs/job-of-one');
+
+    // Nobody was signed in when the page was opened: the link may well be meant for them.
+    rememberReturnPath();
+    expect(consumeReturnPath('org-two')).toBe('/jobs/job-of-one');
+  });
+
+  it('keeps whose page it was when the end of the session is noticed twice', () => {
+    setLocation('/jobs/job-of-one');
+    rememberReturnPath('org-one');
+    rememberReturnPath();
+    expect(consumeReturnPath('org-two')).toBeNull();
+
+    rememberReturnPath('org-one');
+    setLocation('/queues');
+    rememberReturnPath();
+    expect(consumeReturnPath('org-two')).toBe('/queues');
+  });
 });

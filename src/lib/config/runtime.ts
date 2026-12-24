@@ -6,6 +6,7 @@
  * Call loadRuntimeConfig() before authenticated API, WebSocket, or Sentry use.
  */
 
+import { REQUEST_TIMEOUT_MS, startTimeLimit } from '@/lib/api/time-limit';
 import type { RuntimeConfig } from '@/pages/api/config';
 
 export type { RuntimeConfig };
@@ -43,6 +44,14 @@ export function shouldAllowRuntimeConfigFallback(hostname?: string): boolean {
     return true;
   }
   return isLocalHostname(hostname ?? window.location.hostname);
+}
+
+/**
+ * The base every API path is added to: origin and path, so an API behind `https://host/spooled`
+ * works. An address that already names the API (`https://host/api/v1`) is cut back to its base.
+ */
+function baseUrl(url: URL): string {
+  return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
 }
 
 /**
@@ -110,8 +119,8 @@ export function validateRuntimeConfig(raw: unknown): RuntimeConfig {
   }
 
   return {
-    apiUrl: api.origin,
-    wsUrl: ws.origin,
+    apiUrl: baseUrl(api),
+    wsUrl: baseUrl(ws),
     sentryDsn: typeof input.sentryDsn === 'string' ? input.sentryDsn : undefined,
     sentryEnvironment:
       typeof input.sentryEnvironment === 'string' ? input.sentryEnvironment : 'production',
@@ -119,6 +128,10 @@ export function validateRuntimeConfig(raw: unknown): RuntimeConfig {
     enableWorkflows: input.enableWorkflows !== false,
     enableSchedules: input.enableSchedules !== false,
     enableAnalytics: input.enableAnalytics === true,
+    turnstileSiteKey:
+      typeof input.turnstileSiteKey === 'string' && input.turnstileSiteKey
+        ? input.turnstileSiteKey
+        : undefined,
     version: typeof input.version === 'string' ? input.version : undefined,
     commit: typeof input.commit === 'string' ? input.commit : undefined,
     environment: typeof input.environment === 'string' ? input.environment : undefined,
@@ -220,18 +233,24 @@ async function fetchConfig(): Promise<RuntimeConfig> {
     return getDefaultConfig();
   }
 
-  const response = await fetch('/api/config', {
-    method: 'GET',
-    credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
-  });
+  const limit = startTimeLimit(REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch('/api/config', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      signal: limit.signal,
+    });
 
-  if (!response.ok) {
-    throw new RuntimeConfigError(`Failed to fetch runtime config: HTTP ${response.status}`);
+    if (!response.ok) {
+      throw new RuntimeConfigError(`Failed to fetch runtime config: HTTP ${response.status}`);
+    }
+
+    const json: unknown = await response.json();
+    return validateRuntimeConfig(json);
+  } finally {
+    limit.done();
   }
-
-  const json: unknown = await response.json();
-  return validateRuntimeConfig(json);
 }
 
 /**

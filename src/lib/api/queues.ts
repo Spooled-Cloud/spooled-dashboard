@@ -69,6 +69,9 @@ function transformQueueConfig(backend: BackendQueueConfig): Queue {
   const isPaused =
     !backend.enabled ||
     Boolean(backend.settings && (backend.settings as { paused?: boolean }).paused);
+  // A queue that exists only through its jobs has no stored configuration. The API answers with
+  // the defaults and the time of the request, which is not when the queue was created.
+  const isImplicit = (backend.settings as { implicit?: boolean })?.implicit === true;
 
   return {
     name: backend.queue_name,
@@ -82,8 +85,8 @@ function transformQueueConfig(backend: BackendQueueConfig): Queue {
     max_retry_delay_ms: (backend.settings as { max_retry_delay_ms?: number })?.max_retry_delay_ms,
     job_timeout_ms: backend.default_timeout * 1000, // Convert seconds to ms
     paused: isPaused,
-    created_at: backend.created_at,
-    updated_at: backend.updated_at,
+    created_at: isImplicit ? '' : backend.created_at,
+    updated_at: isImplicit ? '' : backend.updated_at,
   };
 }
 
@@ -164,6 +167,9 @@ function transformUpdateRequest(
     settings: Object.keys(settings).length > 0 ? settings : undefined,
   };
 }
+
+/** `GET /queues` returns at most this many queues, by name; it has no paging. */
+export const QUEUES_LIST_LIMIT = 100;
 
 export const queuesAPI = {
   /**

@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { render, screen, waitFor, mockAuthenticatedState } from '@/test/utils';
 import { queryClient } from '@/lib/query-client';
@@ -17,7 +17,20 @@ describe('OrganizationSettings rename', () => {
   beforeEach(async () => {
     await mockAuthenticatedState();
     queryClient.clear();
+    // A storage that keeps what is written: the store writes only over its own session.
+    const stored = new Map<string, string>();
+    vi.mocked(localStorage.getItem).mockImplementation((key) => stored.get(key) ?? null);
+    vi.mocked(localStorage.setItem).mockImplementation((key, value) => {
+      stored.set(key, value);
+    });
+    await useAuthStore.persist.rehydrate();
+    await mockAuthenticatedState();
     vi.mocked(localStorage.setItem).mockClear();
+  });
+
+  afterEach(() => {
+    vi.mocked(localStorage.getItem).mockReset();
+    vi.mocked(localStorage.setItem).mockReset();
   });
 
   it('writes the renamed organization into the auth store', async () => {

@@ -21,7 +21,6 @@ describe('StatusBadge', () => {
     render(<StatusBadge status="failed" />);
     const badge = screen.getByText('Failed');
     expect(badge).toHaveClass('text-status-failed-text');
-    expect(badge).toHaveClass('bg-status-failed/10');
   });
 
   it.each(['failed', 'deadletter'] as const)(

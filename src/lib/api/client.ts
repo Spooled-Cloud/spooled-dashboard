@@ -3,20 +3,29 @@
  *
  * Provides a centralized client for all API requests with:
  * - Automatic authentication header injection
- * - Token refresh on 401 errors
+ * - Recovery on 401 errors when another tab has signed in again
  * - Organization context handling
  * - Type-safe request/response handling
  * - Error handling and retry logic
  */
 
 import { getApiUrl, DEFAULT_HEADERS, HTTP_STATUS } from '@/lib/constants/api';
+import { REQUEST_TIMEOUT_MS, startTimeLimit, timeLimitMessage } from './time-limit';
+
+/** `Retry-After` in milliseconds; the API sends whole seconds. */
+function retryAfterMs(headers: Headers): number | undefined {
+  const seconds = Number(headers.get('retry-after') ?? NaN);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : undefined;
+}
 
 export class APIError extends Error {
   constructor(
     public status: number,
     public code: string,
     message: string,
-    public details?: Record<string, unknown>
+    public details?: Record<string, unknown>,
+    /** How long the API asks to wait before the next try (`Retry-After`). */
+    public retryAfterMs?: number
   ) {
     super(message);
     this.name = 'APIError';
@@ -54,7 +63,8 @@ export class APIError extends Error {
       response.status,
       code,
       body?.message || `HTTP Error: ${response.status}`,
-      Object.keys(details).length > 0 ? details : undefined
+      Object.keys(details).length > 0 ? details : undefined,
+      retryAfterMs(response.headers)
     );
   }
 
@@ -104,18 +114,25 @@ export class NetworkError extends Error {
   }
 }
 
+/** No complete answer within the time limit. Whether the server did the work is unknown. */
+export class RequestTimeoutError extends NetworkError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RequestTimeoutError';
+  }
+}
+
 interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
   skipAuth?: boolean;
+  /** Longest wait for the complete answer; `REQUEST_TIMEOUT_MS` when left out. */
+  timeoutMs?: number;
 }
 
 class APIClient {
   private getBaseUrl: () => string;
   private getToken: (() => string | null) | null = null;
-  private getOrgId: (() => string | null) | null = null;
-  private refreshToken: (() => Promise<void>) | null = null;
-  /** Shared in-flight refresh to prevent 401 stampedes */
-  private refreshInFlight: Promise<void> | null = null;
+  private recoverSession: (() => Promise<void>) | null = null;
 
   constructor(baseUrlOrGetter: string | (() => string) = getApiUrl) {
     // Support both static URL and getter function for runtime config
@@ -131,32 +148,11 @@ class APIClient {
   }
 
   /**
-   * Set organization ID getter function
+   * Set what to do when the API refuses the token: resolve when there is a new one to use,
+   * reject when the session is over.
    */
-  setOrgIdGetter(getter: () => string | null) {
-    this.getOrgId = getter;
-  }
-
-  /**
-   * Set token refresh function
-   */
-  setRefreshHandler(handler: () => Promise<void>) {
-    this.refreshToken = handler;
-  }
-
-  /**
-   * Single-flight refresh: concurrent 401s share one refresh operation
-   */
-  private async refreshShared(): Promise<void> {
-    if (!this.refreshToken) {
-      throw new APIError(401, 'UNAUTHORIZED', 'No refresh handler configured');
-    }
-    if (!this.refreshInFlight) {
-      this.refreshInFlight = this.refreshToken().finally(() => {
-        this.refreshInFlight = null;
-      });
-    }
-    return this.refreshInFlight;
+  setSessionRecovery(handler: () => Promise<void>) {
+    this.recoverSession = handler;
   }
 
   /**
@@ -190,13 +186,6 @@ class APIClient {
       }
     }
 
-    if (this.getOrgId) {
-      const orgId = this.getOrgId();
-      if (orgId) {
-        headers['X-Organization-ID'] = orgId;
-      }
-    }
-
     return headers;
   }
 
@@ -218,7 +207,10 @@ class APIClient {
     endpoint: string,
     options: RequestOptions = {}
   ): Promise<{ data: T; headers: Headers }> {
-    const { params, skipAuth, ...fetchOptions } = options;
+    const { params, skipAuth, timeoutMs = REQUEST_TIMEOUT_MS, ...fetchOptions } = options;
+    const limit = startTimeLimit(timeoutMs, fetchOptions.signal);
+    fetchOptions.signal = limit.signal;
+    const sentToken = skipAuth ? null : (this.getToken?.() ?? null);
 
     try {
       const response = await fetch(this.buildUrl(endpoint, params), {
@@ -229,10 +221,12 @@ class APIClient {
         },
       });
 
-      // Handle 401 Unauthorized - try to refresh token (single-flight)
-      if (response.status === HTTP_STATUS.UNAUTHORIZED && !skipAuth && this.refreshToken) {
+      // Handle 401 Unauthorized: send the request again if there is a newer token
+      if (response.status === HTTP_STATUS.UNAUTHORIZED && !skipAuth && this.recoverSession) {
         try {
-          await this.refreshShared();
+          // An answer to an old token says nothing about one that has replaced it since.
+          const replaced = this.getToken?.() ?? null;
+          if (!replaced || replaced === sentToken) await this.recoverSession();
           // Retry the request with new token
           const retryResponse = await fetch(this.buildUrl(endpoint, params), {
             ...fetchOptions,
@@ -241,15 +235,18 @@ class APIClient {
               ...fetchOptions.headers,
             },
           });
-          return this.handleResponse<T>(retryResponse);
+          return await this.handleResponse<T>(retryResponse);
         } catch {
-          // Refresh failed, throw original error
+          // The session is over, throw original error
           throw await APIError.fromResponse(response);
         }
       }
 
-      return this.handleResponse<T>(response);
+      return await this.handleResponse<T>(response);
     } catch (error) {
+      if (limit.expired()) {
+        throw new RequestTimeoutError(timeLimitMessage(timeoutMs, fetchOptions.method));
+      }
       if (error instanceof APIError) {
         throw error;
       }
@@ -257,6 +254,8 @@ class APIClient {
         throw new NetworkError();
       }
       throw error;
+    } finally {
+      limit.done();
     }
   }
 

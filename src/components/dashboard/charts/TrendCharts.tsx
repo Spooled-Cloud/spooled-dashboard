@@ -23,7 +23,6 @@ const COLORS = {
   pending: '#eab308', // yellow-500
   processing: '#3b82f6', // blue-500
   active: '#22c55e', // green-500
-  idle: '#64748b', // slate-500
   failed: '#ef4444', // red-500
   deadletter: '#7f1d1d', // red-900
   total: '#6366f1', // indigo-500
@@ -39,8 +38,6 @@ interface BacklogDataPoint {
 interface WorkerDataPoint {
   timestamp: number;
   active: number;
-  idle: number;
-  total: number;
 }
 
 interface FailureDataPoint {
@@ -150,7 +147,7 @@ export const BacklogTrendChart = memo(function BacklogTrendChart({
 });
 
 /**
- * Worker Availability Trend Chart
+ * Healthy workers over time. The overview does not count idle workers, so there is no such series.
  */
 export const WorkerTrendChart = memo(function WorkerTrendChart({
   data,
@@ -175,10 +172,6 @@ export const WorkerTrendChart = memo(function WorkerTrendChart({
             <stop offset="5%" stopColor={COLORS.active} stopOpacity={0.3} />
             <stop offset="95%" stopColor={COLORS.active} stopOpacity={0} />
           </linearGradient>
-          <linearGradient id="colorIdle" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor={COLORS.idle} stopOpacity={0.3} />
-            <stop offset="95%" stopColor={COLORS.idle} stopOpacity={0} />
-          </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
         <XAxis
@@ -193,19 +186,9 @@ export const WorkerTrendChart = memo(function WorkerTrendChart({
         <Area
           type="monotone"
           dataKey="active"
-          name="Active"
-          stackId="1"
+          name="Healthy"
           stroke={COLORS.active}
           fill="url(#colorActive)"
-          strokeWidth={2}
-        />
-        <Area
-          type="monotone"
-          dataKey="idle"
-          name="Idle"
-          stackId="1"
-          stroke={COLORS.idle}
-          fill="url(#colorIdle)"
           strokeWidth={2}
         />
       </AreaChart>
@@ -214,7 +197,8 @@ export const WorkerTrendChart = memo(function WorkerTrendChart({
 });
 
 /**
- * Failures Trend Chart - Failed + Deadletter jobs over time
+ * Jobs that failed for good in the last 24 hours, and jobs in the dead-letter queue now. Most
+ * jobs are in both figures, so the two are drawn over each other and never added up.
  */
 export const FailureTrendChart = memo(function FailureTrendChart({
   data,
@@ -257,8 +241,7 @@ export const FailureTrendChart = memo(function FailureTrendChart({
         <Area
           type="monotone"
           dataKey="failed"
-          name="Failed"
-          stackId="1"
+          name="Failed (24h)"
           stroke={COLORS.failed}
           fill="url(#colorFailed)"
           strokeWidth={2}
@@ -266,8 +249,7 @@ export const FailureTrendChart = memo(function FailureTrendChart({
         <Area
           type="monotone"
           dataKey="deadletter"
-          name="Dead Letter"
-          stackId="1"
+          name="In dead-letter queue"
           stroke={COLORS.deadletter}
           fill="url(#colorDeadletter)"
           strokeWidth={2}

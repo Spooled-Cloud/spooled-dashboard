@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import { webhooksAPI, WEBHOOK_MANUAL_RETRY_MAX_ATTEMPTS } from '@/lib/api/webhooks';
 import type { Webhook, WebhookDelivery } from '@/lib/api/webhooks';
 import { usageAPI } from '@/lib/api/usage';
@@ -52,7 +54,7 @@ function DeliveryStatusBadge({ status }: { status: WebhookDelivery['status'] }) 
       );
     case 'pending':
       return (
-        <Badge variant="outline" className="border-amber-500 text-amber-600">
+        <Badge variant="outline" className="border-status-warning text-status-warning-foreground">
           <Clock className="mr-1 h-3 w-3" />
           Pending
         </Badge>
@@ -70,13 +72,23 @@ export function WebhookDeliveriesDialog({
   const queryClient = useQueryClient();
   const {
     data: deliveries,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.webhooks.deliveries(webhook.id),
     queryFn: () => webhooksAPI.getDeliveries(webhook.id),
     enabled: open,
+    // A pending delivery is waiting for its answer or its next attempt.
+    refetchInterval: (query) =>
+      query.state.data?.some((delivery) => delivery.status === 'pending') ? 5000 : false,
+  });
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: deliveries,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
 
   // A manual retry is one real request to the endpoint: HTTP 200 only says it was attempted,
@@ -116,10 +128,10 @@ export function WebhookDeliveriesDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[700px]">
+      <DialogContent className="sm:max-w-[700px]">
         <DialogHeader>
-          <div className="flex items-center justify-between">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
+            <div className="min-w-0 flex-1 basis-60">
               <DialogTitle>Delivery History</DialogTitle>
               <DialogDescription>
                 {retentionWindow
@@ -134,20 +146,19 @@ export function WebhookDeliveriesDialog({
           </div>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="stack-y-4 py-4">
+          <RefreshFailed error={refreshError} />
           {isLoading ? (
-            <div className="space-y-3">
+            <div className="stack-y-3">
               {[1, 2, 3].map((i) => (
                 <Skeleton key={i} className="h-20 w-full" />
               ))}
             </div>
-          ) : error ? (
+          ) : loadError ? (
             <div className="py-8 text-center">
               <AlertTriangle className="mx-auto mb-3 h-12 w-12 text-destructive" />
               <p className="text-destructive">Failed to load deliveries</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {error instanceof Error ? error.message : 'An error occurred'}
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">{loadError.message}</p>
             </div>
           ) : !deliveries || deliveries.length === 0 ? (
             <div className="py-8 text-center text-muted-foreground">
@@ -171,13 +182,13 @@ export function WebhookDeliveriesDialog({
               )}
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="stack-y-3">
               {deliveries.map((delivery) => (
                 <Card key={delivery.id}>
                   <CardContent className="p-4">
                     <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <div className="mb-2 flex items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-2 flex flex-wrap items-center gap-3">
                           <DeliveryStatusBadge status={delivery.status} />
                           <Badge variant="outline" className="text-xs">
                             {delivery.event}
@@ -217,7 +228,7 @@ export function WebhookDeliveriesDialog({
                           )}
                         </div>
 
-                        <div className="space-y-1 text-xs text-muted-foreground">
+                        <div className="stack-y-1 text-xs text-muted-foreground">
                           <p>Created: {formatRelativeTime(delivery.created_at)}</p>
                           {delivery.delivered_at && (
                             <p>Delivered: {formatRelativeTime(delivery.delivered_at)}</p>
@@ -228,9 +239,20 @@ export function WebhookDeliveriesDialog({
                         </div>
 
                         {delivery.error && (
-                          <div className="bg-destructive/10 mt-2 rounded p-2 text-xs text-destructive">
+                          <div className="mt-2 rounded p-2 text-xs text-destructive">
                             <strong>Error:</strong> {delivery.error}
                           </div>
+                        )}
+
+                        {delivery.response_body && (
+                          <details className="mt-2" open={delivery.status === 'failed'}>
+                            <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                              Answer of the endpoint
+                            </summary>
+                            <pre className="mt-2 max-h-32 overflow-auto rounded bg-muted p-2 text-xs break-words whitespace-pre-wrap">
+                              {delivery.response_body}
+                            </pre>
+                          </details>
                         )}
 
                         {hasJsonPayload(delivery.payload) && (
@@ -238,7 +260,7 @@ export function WebhookDeliveriesDialog({
                             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
                               View Payload
                             </summary>
-                            <pre className="mt-2 max-h-32 overflow-x-auto rounded bg-muted p-2 text-xs">
+                            <pre className="mt-2 max-h-32 overflow-auto rounded bg-muted p-2 text-xs">
                               {JSON.stringify(delivery.payload, null, 2)}
                             </pre>
                           </details>

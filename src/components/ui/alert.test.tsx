@@ -16,7 +16,7 @@ describe('Alert', () => {
   it('should render destructive variant', () => {
     render(<Alert variant="destructive">Error message</Alert>);
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveClass('border-destructive/50');
+    expect(alert).toHaveClass('text-destructive');
   });
 
   it('should apply custom className', () => {

@@ -1,5 +1,8 @@
 ---
+import '@/styles/fonts.css';
 import '@/styles/global.css';
+import textFont from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url';
+import headingFont from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2?url';
 
 interface Props {
   title: string;
@@ -42,20 +45,18 @@ const imageUrl = new URL(image, siteUrl).toString();
     />
     <meta name="author" content="Spooled Cloud" />
     <meta name="generator" content={Astro.generator} />
-    <meta name="theme-color" content="#4a5568" />
+    <meta name="theme-color" content="#0d2b20" />
     <meta name="color-scheme" content="light" />
 
     <!-- Robots -->
-    {
-      noindex ? (
-        <meta name="robots" content="noindex, nofollow" />
-      ) : (
-        <meta
-          name="robots"
-          content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
-        />
-      )
-    }
+    {noindex ? (
+      <meta name="robots" content="noindex, nofollow" />
+    ) : (
+      <meta
+        name="robots"
+        content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+      />
+    )}
 
     <!-- Canonical URL -->
     <link rel="canonical" href={canonicalUrl} />
@@ -94,19 +95,15 @@ const imageUrl = new URL(image, siteUrl).toString();
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="application-name" content="Spooled Cloud" />
-    <meta name="msapplication-TileColor" content="#4a5568" />
+    <meta name="msapplication-TileColor" content="#0d2b20" />
     <meta name="msapplication-config" content="/browserconfig.xml" />
 
     <!-- Preconnect for performance -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="dns-prefetch" href="https://api.spooled.cloud" />
 
-    <!-- Fonts -->
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Fonts of the first view; the stylesheet asks for the others when a page needs them -->
+    <link rel="preload" href={textFont} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={headingFont} as="font" type="font/woff2" crossorigin />
 
     <!-- Structured Data (JSON-LD) -->
     <script
@@ -136,7 +133,7 @@ const imageUrl = new URL(image, siteUrl).toString();
   <body class="min-h-screen bg-background font-sans antialiased">
     <a
       href="#main-content"
-      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-sm focus:border focus:border-border focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+      class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:rounded-sm focus:border focus:border-border focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-md focus:ring-2 focus:ring-ring focus:outline-hidden"
     >
       Skip to main content
     </a>

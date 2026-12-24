@@ -188,7 +188,7 @@ export function EditWebhookDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[600px]">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit Webhook</DialogTitle>
@@ -285,7 +285,7 @@ export function EditWebhookDialog({
                 secret with a new one.
               </p>
 
-              <div className="border-destructive/40 flex items-start gap-3 rounded-md border p-3">
+              <div className="flex items-start gap-3 rounded-md border p-3">
                 <input
                   type="checkbox"
                   id="remove-secret"
@@ -349,7 +349,7 @@ export function EditWebhookDialog({
                   {WEBHOOK_EVENTS.map((event) => (
                     <label
                       key={event.value}
-                      className="hover:bg-muted/50 flex cursor-pointer items-start gap-3 rounded-md p-2"
+                      className="flex cursor-pointer items-start gap-3 rounded-md p-2"
                     >
                       <input
                         type="checkbox"

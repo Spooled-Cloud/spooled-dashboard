@@ -14,6 +14,7 @@ const hoisted = vi.hoisted(() => ({
 }));
 
 vi.mock('./client', () => ({
+  INITIAL_CONNECTION_STATE: 'connecting',
   WS_CHANNELS: { DASHBOARD: 'dashboard', job: (id: string) => `job:${id}` },
   wsClient: {
     getConnectionState: () => 'live',
@@ -79,7 +80,7 @@ describe('useWebSocketQueryInvalidation', () => {
     vi.advanceTimersByTime(INVALIDATION_COALESCE_MS);
 
     const keys = spy.mock.calls.map((c: unknown[]) => (c[0] as { queryKey: string[] }).queryKey[0]);
-    expect(keys.sort()).toEqual(['dashboard', 'jobs']);
+    expect(keys.sort()).toEqual(['dashboard', 'dlq', 'job-dependencies', 'jobs']);
     expect(spy.mock.calls[0][1]).toEqual({ cancelRefetch: false });
   });
 
@@ -91,8 +92,8 @@ describe('useWebSocketQueryInvalidation', () => {
       vi.advanceTimersByTime(100);
     }
 
-    // One flush per window (two query families each), not starved and not per event
-    expect(spy.mock.calls.length).toBe(6);
+    // One flush per window (four query families each), not starved and not per event
+    expect(spy.mock.calls.length).toBe(12);
   });
 
   it('drops pending invalidations on unmount', () => {
@@ -109,7 +110,6 @@ describe('useWebSocketConnection auth failure (close 1008)', () => {
     hoisted.retryConnection.mockClear();
     useAuthStore.setState({
       accessToken: 'jwt',
-      refreshToken: null,
       expiresAt: Date.now() + 3600_000,
       isAuthenticated: true,
     });

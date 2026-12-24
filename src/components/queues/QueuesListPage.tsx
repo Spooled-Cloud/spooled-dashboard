@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Fact } from '@/components/ui/panel';
 import { PageHeader } from '@/components/ui/page-header';
 import { QueueStatusBadge } from '@/components/ui/status-badge';
 import { DangerConfirmDialog } from '@/components/ui/danger-confirm-dialog';
@@ -9,16 +10,22 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { InlineError } from '@/components/ui/inline-error';
 import { DataTableLoading } from '@/components/ui/data-table';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { queuesAPI } from '@/lib/api/queues';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
+import { useDashboard } from '@/lib/hooks/useDashboard';
+import { mergeHomeQueues, queueBacklog } from '@/lib/dashboard/operations';
+import { SpoolGlyph, spoolLevel } from '@/components/thread/SpoolGlyph';
+import { queuesAPI, QUEUES_LIST_LIMIT } from '@/lib/api/queues';
 import { queryKeys } from '@/lib/query-client';
-import { formatRelativeTime } from '@/lib/utils/format';
-import { RefreshCw, Pause, Play, Trash2, Settings, Layers } from 'lucide-react';
+import { formatNumber, formatRelativeTime, formatTimeout } from '@/lib/utils/format';
+import { RefreshCw, Pause, Play, Plus, Trash2, Settings, Layers } from 'lucide-react';
 import { toast } from 'sonner';
 import { queueDeleteWarnings, queueDeletedToast } from './queue-delete-text';
 import { CreateQueueDialog } from './CreateQueueDialog';
 import type { Queue } from '@/lib/types';
 
 function QueuesListContent() {
+  const [createOpen, setCreateOpen] = useState(false);
   const queryClient = useQueryClient();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [queueToDelete, setQueueToDelete] = useState<string | null>(null);
@@ -26,15 +33,31 @@ function QueuesListContent() {
 
   const {
     data: queues,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
     isFetching,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.queues.list(),
     queryFn: () => queuesAPI.list(),
     refetchInterval: 10000,
   });
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: queues,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
+  });
+
+  // How much waits in each queue is on the overview, not in the list of queues.
+  const { data: overview } = useDashboard();
+  const rows = mergeHomeQueues(overview?.queues, undefined);
+  const mostBacklog = Math.max(0, ...rows.map(queueBacklog));
+  const backlog = (name: string) => {
+    const row = rows.find((queue) => queue.name === name);
+    return row && queueBacklog(row) >= 0 ? queueBacklog(row) : undefined;
+  };
 
   const pauseMutation = useMutation({
     mutationFn: (name: string) => queuesAPI.pause(name),
@@ -100,17 +123,20 @@ function QueuesListContent() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="stack-y-6">
       <PageHeader
         title="Queues"
         description="Manage job queues and their configurations"
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isFetching ? 'animate-spin' : ''}`} />
               Refresh
             </Button>
+            {/* The empty state below opens this one: a dialog of its own went away with it. */}
             <CreateQueueDialog
+              open={createOpen}
+              onOpenChange={setCreateOpen}
               onSuccess={(queueName) => {
                 refetch();
                 window.location.href = `/queues/${queueName}`;
@@ -120,14 +146,27 @@ function QueuesListContent() {
         }
       />
 
+      <RefreshFailed error={refreshError} />
+
+      {(queues?.length ?? 0) >= QUEUES_LIST_LIMIT && (
+        <p role="status" className="text-sm text-status-warning-foreground">
+          Only the first {QUEUES_LIST_LIMIT} queues, by name, are shown. Find the jobs of the others
+          with the queue filter on the{' '}
+          <a href="/jobs" className="underline">
+            Jobs
+          </a>{' '}
+          page.
+        </p>
+      )}
+
       <Card>
         <CardContent className="p-0">
           {isLoading ? (
             <DataTableLoading rows={5} columns={4} />
-          ) : error ? (
+          ) : loadError ? (
             <InlineError
               title="Failed to load queues"
-              error={error}
+              error={loadError}
               onRetry={() => refetch()}
               isRetrying={isFetching}
             />
@@ -137,47 +176,37 @@ function QueuesListContent() {
               description="Create your first queue to start processing jobs"
               icon={Layers}
               action={
-                <CreateQueueDialog
-                  onSuccess={(queueName) => {
-                    refetch();
-                    window.location.href = `/queues/${queueName}`;
-                  }}
-                />
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                  <Plus className="h-4 w-4" />
+                  Create Queue
+                </Button>
               }
             />
           ) : (
             <div className="divide-y">
               {queues.map((queue) => (
-                <div key={queue.name} className="hover:bg-muted/30 p-6 transition-colors">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="mb-2 flex items-center gap-3">
+                <div key={queue.name} className="px-5 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                    <SpoolGlyph
+                      level={spoolLevel(backlog(queue.name), mostBacklog)}
+                      paused={queue.paused}
+                      className="-mr-2 h-9 w-9"
+                    />
+                    <div className="min-w-0 flex-1 basis-56">
+                      <div className="flex flex-wrap items-center gap-2">
                         <a
                           href={`/queues/${queue.name}`}
-                          className="text-lg font-semibold hover:text-primary hover:underline"
+                          className="font-semibold break-all hover:text-primary hover:underline"
                         >
                           {queue.name}
                         </a>
                         <QueueStatusBadge paused={queue.paused} size="sm" />
                       </div>
-
                       {queue.description && (
-                        <p className="mb-3 text-sm text-muted-foreground">{queue.description}</p>
+                        <p className="text-sm text-muted-foreground">{queue.description}</p>
                       )}
-
-                      <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-2 lg:max-w-md">
-                        <div className="bg-muted/50 rounded-lg p-3">
-                          <p className="text-xs font-medium text-muted-foreground">Max Retries</p>
-                          <p className="text-lg font-semibold">{queue.max_retries}</p>
-                        </div>
-                        <div className="bg-muted/50 rounded-lg p-3">
-                          <p className="text-xs font-medium text-muted-foreground">Job Timeout</p>
-                          <p className="text-lg font-semibold">{queue.job_timeout_ms}ms</p>
-                        </div>
-                      </div>
-
                       {(queue.created_at || queue.updated_at) && (
-                        <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+                        <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                           {queue.created_at && (
                             <span>Created {formatRelativeTime(queue.created_at)}</span>
                           )}
@@ -188,28 +217,36 @@ function QueuesListContent() {
                       )}
                     </div>
 
-                    <div className="ml-4 flex gap-2">
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm lg:grid lg:w-96 lg:grid-cols-[1fr_1fr_1.2fr]">
+                      {backlog(queue.name) !== undefined && (
+                        <Fact label="Backlog">{formatNumber(backlog(queue.name) ?? 0)}</Fact>
+                      )}
+                      <Fact label="Max Retries">{queue.max_retries}</Fact>
+                      <Fact label="Job Timeout">{formatTimeout(queue.job_timeout_ms)}</Fact>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
                       <Button
-                        variant={queue.paused ? 'default' : 'outline'}
+                        variant="outline"
                         size="sm"
                         onClick={() => handleTogglePause(queue)}
                         disabled={pauseMutation.isPending || resumeMutation.isPending}
                       >
                         {queue.paused ? (
                           <>
-                            <Play className="mr-2 h-4 w-4" />
+                            <Play className="h-4 w-4" />
                             Resume
                           </>
                         ) : (
                           <>
-                            <Pause className="mr-2 h-4 w-4" />
+                            <Pause className="h-4 w-4" />
                             Pause
                           </>
                         )}
                       </Button>
                       <Button variant="outline" size="sm" asChild>
                         <a href={`/queues/${queue.name}`}>
-                          <Settings className="mr-2 h-4 w-4" />
+                          <Settings className="h-4 w-4" />
                           Manage
                         </a>
                       </Button>
@@ -217,8 +254,9 @@ function QueuesListContent() {
                         variant="ghost"
                         size="icon"
                         onClick={() => handleOpenDeleteDialog(queue.name)}
+                        aria-label={`Delete queue ${queue.name}`}
                         disabled={deleteMutation.isPending}
-                        className="text-muted-foreground hover:text-destructive"
+                        className="text-muted-foreground hover:text-status-failed-text"
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>

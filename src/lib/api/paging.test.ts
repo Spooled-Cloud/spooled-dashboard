@@ -52,21 +52,19 @@ function schedule(i: number) {
   };
 }
 
-describe('workflowsAPI.list paging', () => {
-  it('returns every workflow, not the newest 50', async () => {
-    const all = Array.from({ length: 230 }, (_, i) => workflow(i));
+describe('workflowsAPI.listPage', () => {
+  it('reads one page and knows from one extra row whether another follows', async () => {
+    const all = Array.from({ length: 2 * WORKFLOWS_PAGE_SIZE + 1 }, (_, i) => workflow(i));
     const backend = pagedList(all, 50, 100);
     server.use(http.get(`${API_BASE}/api/v1/workflows`, backend.resolver));
 
-    const result = await workflowsAPI.list();
-
-    expect(result).toHaveLength(230);
-    expect(result[229].id).toBe('wf-229');
-    expect(backend.requests).toEqual([
-      { limit: String(WORKFLOWS_PAGE_SIZE), offset: '0' },
-      { limit: String(WORKFLOWS_PAGE_SIZE), offset: '100' },
-      { limit: String(WORKFLOWS_PAGE_SIZE), offset: '200' },
-    ]);
+    const first = await workflowsAPI.listPage(1);
+    expect(first.workflows).toHaveLength(WORKFLOWS_PAGE_SIZE);
+    expect(first.hasMore).toBe(true);
+    const last = await workflowsAPI.listPage(3);
+    expect(last.workflows.map((row) => row.id)).toEqual([`wf-${2 * WORKFLOWS_PAGE_SIZE}`]);
+    expect(last.hasMore).toBe(false);
+    expect(backend.requests.map((r) => r.offset)).toEqual(['0', String(2 * WORKFLOWS_PAGE_SIZE)]);
   });
 });
 

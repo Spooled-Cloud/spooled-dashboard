@@ -67,18 +67,20 @@ function JobsList() {
 
 JWT authentication is automatic:
 
-1. Login stores both tokens in Zustand state.
-2. Zustand persistence stores the short-lived access token in `localStorage`; the refresh token remains memory-only.
+1. Login stores the short-lived access token in Zustand state; the refresh token is dropped.
+2. Zustand persistence stores the access token in `localStorage`, where all tabs share it (`src/stores/session-storage.ts`).
 3. The API client injects the bearer token and selected organization header.
-4. A `401` triggers a shared single-flight refresh while the in-memory refresh token is available.
-5. Failed refresh clears auth state and redirects to login.
+4. A `401` takes over a newer session of the same organization that another tab stored, and repeats the request.
+5. Without one, auth state is cleared and the tab goes to the login page.
+6. A request ends after 30 seconds without an answer (`src/lib/api/time-limit.ts`).
 
 REST endpoints accept the credential only in the `Authorization` header; `?api_key=` and `?token=` return `401`. Query-string credentials survive only on the four realtime routes (`/api/v1/ws`, `/api/v1/events`, `/api/v1/events/jobs/{id}`, `/api/v1/events/queues/{name}`), where browser `EventSource`/`WebSocket` cannot set headers.
 
 ```typescript
 import { useAuthStore } from '@/stores/auth';
 
-const { login, logout, isAuthenticated } = useAuthStore();
+// `setAuth` takes the answer of POST /auth/login or /auth/email/verify (see LoginPage.tsx).
+const { setAuth, logout, isAuthenticated } = useAuthStore();
 ```
 
 ## Realtime WebSocket
@@ -114,7 +116,7 @@ try {
       /* 404 */
     }
     if (error.isValidationError()) {
-      /* 422 */
+      /* 400 or 422 */
     }
   }
 }

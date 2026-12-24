@@ -2,9 +2,9 @@
  * React hooks for WebSocket real-time updates
  */
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import { wsClient, WS_CHANNELS } from './client';
+import { INITIAL_CONNECTION_STATE, wsClient, WS_CHANNELS } from './client';
 import { useAuthStore } from '@/stores/auth';
 import { apiClient } from '@/lib/api/client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
@@ -57,10 +57,10 @@ let authRecovery: Promise<void> | null = null;
 
 /**
  * The server closed the socket with 1008 (token expired or session revoked). Ask the API
- * whether the session is still valid: a 401 runs the client's refresh path, which either
- * stores a fresh token (the connection hook then reconnects with it) or clears the auth
- * state (the guard then routes to login). If the token is still accepted the close was
- * not about this session, so reconnect after a short pause.
+ * whether the session is still valid: a 401 runs the client's session recovery, which either
+ * takes over a newer session of another tab (the connection hook then reconnects with its
+ * token) or clears the auth state (the guard then routes to login). If the token is still
+ * accepted the close was not about this session, so reconnect after a short pause.
  */
 export function recoverFromRealtimeAuthFailure(): Promise<void> {
   if (!authRecovery) {
@@ -69,7 +69,7 @@ export function recoverFromRealtimeAuthFailure(): Promise<void> {
         await apiClient.get(API_ENDPOINTS.AUTH.ME);
         setTimeout(() => wsClient.retryConnection(), AUTH_RECONNECT_DELAY_MS);
       } catch {
-        // 401: refreshTokens() already replaced the token or cleared auth.
+        // 401: recoverSession() already replaced the token or cleared auth.
         // Anything else (network/5xx): fall back to the normal reconnect backoff.
         if (useAuthStore.getState().accessToken) {
           wsClient.retryConnection();
@@ -82,51 +82,37 @@ export function recoverFromRealtimeAuthFailure(): Promise<void> {
   return authRecovery;
 }
 
+function subscribeToConnectionState(onChange: () => void): () => void {
+  return wsClient.onStateChange(onChange);
+}
+
 /**
  * Hook to manage WebSocket connection lifecycle
  */
 export function useWebSocketConnection() {
-  const [isConnected, setIsConnected] = useState(false);
-  const [state, setState] = useState(wsClient.getConnectionState());
-  const [lastEventAt, setLastEventAt] = useState<string | null>(wsClient.getLastEventAt());
+  // The header and the page are separate islands that share the client. While one of them
+  // hydrates, the other may have connected already: the third argument is what the server
+  // rendered, so the first client render is the same as its HTML.
+  const state = useSyncExternalStore(
+    subscribeToConnectionState,
+    () => wsClient.getConnectionState(),
+    () => INITIAL_CONNECTION_STATE
+  );
   const { accessToken, isAuthenticated } = useAuthStore();
 
   useEffect(() => {
     if (!isAuthenticated || !accessToken) {
       wsClient.setAccessToken(null);
-      setIsConnected(false);
-      setState('stopped');
       return;
     }
 
     wsClient.setAccessToken(accessToken);
 
-    const unsubConnect = wsClient.onConnect(() => {
-      setIsConnected(true);
-      setState('live');
-      setLastEventAt(wsClient.getLastEventAt());
-    });
-
-    const unsubDisconnect = wsClient.onDisconnect(() => {
-      setIsConnected(false);
-    });
-
-    const unsubState = wsClient.onStateChange((next) => {
-      setState(next);
-      setIsConnected(next === 'live');
-      setLastEventAt(wsClient.getLastEventAt());
-    });
-
     const unsubAuthFailure = wsClient.onAuthFailure(() => {
       void recoverFromRealtimeAuthFailure();
     });
 
-    return () => {
-      unsubConnect();
-      unsubDisconnect();
-      unsubState();
-      unsubAuthFailure();
-    };
+    return unsubAuthFailure;
   }, [accessToken, isAuthenticated]);
 
   const connect = useCallback(() => {
@@ -141,7 +127,7 @@ export function useWebSocketConnection() {
     wsClient.retryConnection();
   }, []);
 
-  return { isConnected, state, lastEventAt, connect, disconnect, retry };
+  return { isConnected: state === 'live', state, connect, disconnect, retry };
 }
 
 /**
@@ -203,6 +189,9 @@ export function useWebSocketQueryInvalidation() {
         case 'job.cancelled':
           invalidateQueries(queryKeys.jobs.all);
           invalidateQueries(queryKeys.dashboard.all);
+          // Both have keys of their own, outside the jobs family.
+          invalidateQueries(['dlq']);
+          invalidateQueries(['job-dependencies']);
           break;
 
         case 'queue.paused':

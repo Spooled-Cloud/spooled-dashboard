@@ -16,14 +16,7 @@ import type { JobHistoryEvent } from '@/lib/api/jobs';
 import { formatRelativeTime } from '@/lib/utils/format';
 
 export type TimelineIcon =
-  | 'created'
-  | 'scheduled'
-  | 'started'
-  | 'completed'
-  | 'cancelled'
-  | 'failed'
-  | 'retry'
-  | 'event';
+  'created' | 'scheduled' | 'started' | 'completed' | 'cancelled' | 'failed' | 'retry' | 'event';
 
 export type TimelineVariant = 'default' | 'success' | 'danger' | 'warning';
 

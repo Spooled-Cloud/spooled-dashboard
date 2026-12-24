@@ -36,7 +36,6 @@ describe('AuthGuard', () => {
     mockSessionStorage.setItem.mockClear();
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
       user: null,
       isAuthenticated: false,
       isLoading: false,
@@ -49,7 +48,6 @@ describe('AuthGuard', () => {
   it('should render children when authenticated', async () => {
     useAuthStore.setState({
       accessToken: 'test-token',
-      refreshToken: 'test-refresh',
       isAuthenticated: true,
       isLoading: false,
       user: {
@@ -75,7 +73,6 @@ describe('AuthGuard', () => {
   it('should show loading skeleton while checking auth', () => {
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: 'test-refresh',
       isAuthenticated: false,
       isLoading: true,
     });
@@ -93,7 +90,6 @@ describe('AuthGuard', () => {
   it('should render custom fallback when provided', async () => {
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: 'test-refresh',
       isAuthenticated: false,
       isLoading: true,
     });
@@ -114,7 +110,6 @@ describe('AuthGuard', () => {
   it('should redirect when no tokens', async () => {
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
       isAuthenticated: false,
     });
 
@@ -133,7 +128,6 @@ describe('AuthGuard', () => {
     mockLocation.pathname = '/settings';
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
       isAuthenticated: false,
     });
 
@@ -154,7 +148,6 @@ describe('AuthGuard', () => {
     mockLocation.hash = '#row-3';
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
       isAuthenticated: false,
     });
 
@@ -176,7 +169,6 @@ describe('AuthGuard', () => {
     mockLocation.pathname = '/';
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
       isAuthenticated: false,
     });
 
@@ -240,7 +232,6 @@ describe('useRequireAuth', () => {
     });
     useAuthStore.setState({
       accessToken: null,
-      refreshToken: null,
     });
   });
 
@@ -252,7 +243,6 @@ describe('useRequireAuth', () => {
   it('should not redirect when has tokens', () => {
     useAuthStore.setState({
       accessToken: 'test-token',
-      refreshToken: 'test-refresh',
     });
 
     renderHook(() => useRequireAuth());

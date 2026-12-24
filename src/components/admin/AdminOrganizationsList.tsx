@@ -111,14 +111,17 @@ export function AdminOrganizationsList() {
   const totalPages = Math.ceil(total / limit);
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="stack-y-6 p-6">
       <PageHeader
         title="Organizations"
         description={`${total} total organizations`}
         backHref="/admin"
         backLabel="Admin Dashboard"
       >
-        <Badge variant="outline" className="mt-2 w-fit border-amber-500 text-amber-600">
+        <Badge
+          variant="outline"
+          className="mt-2 w-fit border-status-warning text-status-warning-foreground"
+        >
           <Shield className="mr-1.5 h-3 w-3" />
           Admin View
         </Badge>
@@ -127,12 +130,13 @@ export function AdminOrganizationsList() {
       {/* Filters */}
       <Card>
         <CardContent className="pt-6">
-          <form onSubmit={handleSearch} className="flex gap-4">
-            <div className="flex-1">
+          <form onSubmit={handleSearch} className="flex flex-wrap gap-4">
+            <div className="min-w-48 flex-1">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search by name or slug..."
+                  aria-label="Search organizations"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="pl-10"
@@ -146,7 +150,7 @@ export function AdminOrganizationsList() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="w-40">
+              <SelectTrigger className="w-40" aria-label="Plan">
                 <SelectValue placeholder="All Plans" />
               </SelectTrigger>
               <SelectContent>
@@ -155,6 +159,7 @@ export function AdminOrganizationsList() {
                 <SelectItem value="starter">Starter</SelectItem>
                 <SelectItem value="pro">Pro</SelectItem>
                 <SelectItem value="enterprise">Enterprise</SelectItem>
+                <SelectItem value="deleted">Deleted</SelectItem>
               </SelectContent>
             </Select>
             <Button type="submit">Search</Button>
@@ -165,10 +170,7 @@ export function AdminOrganizationsList() {
       {/* Organizations Table */}
       <DataTableContainer>
         <CardHeader className="border-b">
-          <CardTitle className="flex items-center gap-2">
-            <Building2 className="h-5 w-5" />
-            All Organizations
-          </CardTitle>
+          <CardTitle>All Organizations</CardTitle>
         </CardHeader>
 
         {isLoading ? (
@@ -239,7 +241,7 @@ export function AdminOrganizationsList() {
                     <DataTableCell muted>{formatRelativeTime(org.created_at)}</DataTableCell>
                     <DataTableCell align="right">
                       <Button variant="ghost" size="icon" asChild>
-                        <a href={`/admin/organizations/${org.id}`}>
+                        <a href={`/admin/organizations/${org.id}`} aria-label={`Open ${org.name}`}>
                           <ExternalLink className="h-4 w-4" />
                         </a>
                       </Button>

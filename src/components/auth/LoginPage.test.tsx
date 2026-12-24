@@ -9,12 +9,12 @@ vi.mock('@/stores/auth', () => ({
 }));
 
 describe('LoginPage', () => {
-  it('shows a "Forgot password?" link and can switch to email recovery mode', async () => {
+  it('offers email recovery for a lost API key and can switch to email recovery mode', async () => {
     const user = userEvent.setup();
     render(<LoginPage />);
 
     expect(screen.getByRole('heading', { name: 'Sign In' })).toBeInTheDocument();
-    const forgot = screen.getByRole('button', { name: 'Forgot password?' });
+    const forgot = screen.getByRole('button', { name: 'Lost your API key?' });
     await user.click(forgot);
 
     expect(screen.getByRole('heading', { name: 'Recover Access' })).toBeInTheDocument();

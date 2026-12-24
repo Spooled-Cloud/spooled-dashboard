@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
+import userEvent from '@testing-library/user-event';
 import { render, screen, within, mockAuthenticatedState } from '@/test/utils';
 import { server } from '@/test/mocks/server';
 import { queryClient } from '@/lib/query-client';
@@ -96,5 +97,90 @@ describe('ScheduleDetailsPage execution history', () => {
     render(<ScheduleDetailsPage scheduleId="schedule-1" />);
 
     expect(await screen.findByText('No execution history yet')).toBeInTheDocument();
+  });
+});
+
+describe('schedule status card', () => {
+  const API = 'https://api.spooled.cloud/api/v1/schedules/:id';
+  const detail = (over: Record<string, unknown>) => ({
+    id: 'schedule-1',
+    organization_id: 'org-1',
+    name: 'Nightly',
+    description: null,
+    cron_expression: '0 3 * * *',
+    timezone: 'UTC',
+    queue_name: 'default',
+    payload_template: { job_type: 'report' },
+    priority: 0,
+    max_retries: 3,
+    timeout_seconds: 300,
+    is_active: true,
+    last_run_at: null,
+    next_run_at: new Date(Date.now() + 3600_000).toISOString(),
+    run_count: 0,
+    tags: null,
+    metadata: null,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...over,
+  });
+  const run = (status: string) => ({
+    id: `run-${status}`,
+    schedule_id: 'schedule-1',
+    job_id: 'job-1',
+    status,
+    job_status: status === 'failed' ? 'deadletter' : status,
+    error_message: null,
+    started_at: '2026-01-02T03:00:00Z',
+    completed_at: '2026-01-02T03:00:05Z',
+  });
+
+  beforeEach(async () => {
+    await mockAuthenticatedState();
+    queryClient.clear();
+  });
+
+  it('shows how the newest run ended', async () => {
+    server.use(
+      http.get(API, () => HttpResponse.json(detail({ last_run_at: '2026-01-02T03:00:00Z' }))),
+      http.get(`${API}/history`, () => HttpResponse.json([run('failed'), run('completed')]))
+    );
+    render(<ScheduleDetailsPage scheduleId="schedule-1" />);
+    const label = await screen.findByText('Last Status');
+    expect(label.nextElementSibling).toHaveTextContent('Failed');
+  });
+
+  it('gives no next run for a paused schedule', async () => {
+    server.use(
+      http.get(API, () => HttpResponse.json(detail({ is_active: false }))),
+      http.get(`${API}/history`, () => HttpResponse.json([]))
+    );
+    render(<ScheduleDetailsPage scheduleId="schedule-1" />);
+    await screen.findByText('Nightly');
+    expect(screen.queryByText('Next Run')).not.toBeInTheDocument();
+  });
+
+  it('refreshes Last Run after Run Now, and by itself', async () => {
+    let ran = false;
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    server.use(
+      http.get(API, () =>
+        HttpResponse.json(detail({ last_run_at: ran ? new Date().toISOString() : null }))
+      ),
+      http.get(`${API}/history`, () => HttpResponse.json([])),
+      http.post(`${API}/trigger`, () => {
+        ran = true;
+        return HttpResponse.json({ job_id: 'job-9', triggered_at: new Date().toISOString() });
+      })
+    );
+    const user = userEvent.setup();
+    render(<ScheduleDetailsPage scheduleId="schedule-1" />);
+    await user.click(await screen.findByRole('button', { name: /run now/i }));
+    expect(await screen.findByText('Last Run')).toBeInTheDocument();
+    const [query] = queryClient.getQueryCache().findAll({
+      queryKey: ['schedules', 'detail', 'schedule-1'],
+    });
+    const interval = query.observers[0].options.refetchInterval;
+    expect(typeof interval === 'function' ? interval(query) : interval).toBe(30_000);
   });
 });

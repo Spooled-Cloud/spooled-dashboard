@@ -1,0 +1,11 @@
+/*
+ * IBM Plex, served from here: a font of another host would tell that host who opens the
+ * dashboard. SIL Open Font License 1.1, see the LICENSE files of the two packages.
+ * The browser loads only the weights and alphabets a page uses.
+ */
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';

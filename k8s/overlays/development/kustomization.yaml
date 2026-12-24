@@ -14,6 +14,13 @@ labels:
       environment: development
 
 patches:
+  # No ingress in development: the base one claims the production host name and certificate.
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: spooled-dashboard
+      $patch: delete
   # Reduce replicas for development
   - target:
       kind: Deployment
@@ -55,7 +62,7 @@ configMapGenerator:
       # GET /api/config hands these two URLs to the browser, which calls the API and opens the
       # WebSocket itself. In-cluster DNS names (*.svc.cluster.local) do not resolve there, so
       # they point at localhost; reach the dev backend and dashboard with port-forwards:
-      #   kubectl -n spooled-backend-dev port-forward svc/spooled-backend-dev 3000:3000
+      #   kubectl -n spooled-dev port-forward svc/dev-spooled-backend 3000:80
       #   kubectl -n spooled-dashboard-dev port-forward svc/spooled-dashboard-dev 4321:80
       # then open http://localhost:4321. Behind an ingress, set your public API URLs instead.
       - PUBLIC_API_URL=http://localhost:3000

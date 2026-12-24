@@ -81,4 +81,27 @@ describe('WebhookTokenSection when the token cannot be read', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(reads).toBe(0);
   });
+
+  it('shows the new token after a regenerate, never the old one', async () => {
+    let reads = 0;
+    server.use(
+      http.get(`${API_BASE}/api/v1/organizations/webhook-token`, async () => {
+        reads += 1;
+        // Only the first read answers: the page must not depend on a second one.
+        if (reads > 1) await new Promise(() => {});
+        return HttpResponse.json({ webhook_token: 'whk_old_token', webhook_url: 'https://x/w' });
+      }),
+      http.post(`${API_BASE}/api/v1/organizations/webhook-token/regenerate`, () =>
+        HttpResponse.json({ webhook_token: 'whk_new_token', webhook_url: 'https://x/w' })
+      )
+    );
+    const user = userEvent.setup();
+    render(<WebhookTokenSection orgId="org-1" />);
+    await user.click(await screen.findByRole('button', { name: /regenerate token/i }));
+    await user.click(await screen.findByRole('button', { name: 'Regenerate' }));
+
+    expect(await screen.findByDisplayValue('whk_new_token')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('whk_old_token')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hide webhook token' })).toBeInTheDocument();
+  });
 });

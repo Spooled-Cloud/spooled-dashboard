@@ -674,7 +674,10 @@ export const handlers = [
   }),
 
   http.post(`${API_BASE}/api/v1/auth/email/start`, () => {
-    return HttpResponse.json({ sent: true });
+    return HttpResponse.json({
+      message: 'Login code sent to your email',
+      email_sent_to: 't***@example.com',
+    });
   }),
 
   http.post(`${API_BASE}/api/v1/auth/email/verify`, () => {

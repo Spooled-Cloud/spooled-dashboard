@@ -887,7 +887,8 @@ describe('jobsAPI', () => {
 
   describe('listDeadLetter', () => {
     it('maps DLQ summaries from attempt and job_type', async () => {
-      const jobs = await jobsAPI.listDeadLetter();
+      const { jobs, hasMore } = await jobsAPI.listDeadLetter();
+      expect(hasMore).toBe(false);
       expect(jobs[0]).toMatchObject({
         id: 'job-dlq-1',
         queue: 'emails',

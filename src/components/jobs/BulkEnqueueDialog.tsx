@@ -15,14 +15,29 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { jobsAPI } from '@/lib/api/jobs';
-import type { BulkEnqueueRequest } from '@/lib/api/jobs';
+import type { BulkEnqueueRequest, BulkEnqueueResponse } from '@/lib/api/jobs';
 import { queryKeys } from '@/lib/query-client';
 import { toast } from 'sonner';
-import { Layers, AlertCircle, Loader2, CheckCircle } from 'lucide-react';
-import { MAX_RETRIES_MAX, MAX_RETRIES_MIN, parseMaxRetries } from './job-form-utils';
+import { Layers, AlertCircle, Loader2 } from 'lucide-react';
+import {
+  MAX_RETRIES_MAX,
+  MAX_RETRIES_MIN,
+  PRIORITY_ERROR,
+  PRIORITY_MAX,
+  PRIORITY_MIN,
+  parseMaxRetries,
+  parsePriority,
+} from './job-form-utils';
 
 interface BulkEnqueueDialogProps {
   onSuccess?: (result: { success_count: number; failure_count: number }) => void;
+}
+
+/** "3 jobs added, 2 already existed": a job with a known idempotency key is not added again. */
+function describeAdded(result: BulkEnqueueResponse): string {
+  const existed = result.succeeded.filter((job) => !job.created).length;
+  const added = `${result.success_count - existed} job(s) added to queue`;
+  return existed > 0 ? `${added}, ${existed} already existed (same idempotency key)` : added;
 }
 
 /** Backend BulkJobItem.payload is serde_json::Value; only the key is required. */
@@ -37,33 +52,35 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
   const [jobsJson, setJobsJson] = useState(
     '[\n  { "payload": { "key": "value" } },\n  { "payload": { "key": "value2" } }\n]'
   );
-  const [defaultPriority, setDefaultPriority] = useState(0);
+  const [defaultPriority, setDefaultPriority] = useState('0');
   // Blank = the queue's max_retries: default_max_retries is left out of the request.
   const [defaultMaxRetries, setDefaultMaxRetries] = useState('');
   const [error, setError] = useState('');
-  const [result, setResult] = useState<{ success_count: number; failure_count: number } | null>(
-    null
-  );
+  const [result, setResult] = useState<BulkEnqueueResponse | null>(null);
 
   const bulkMutation = useMutation({
     mutationFn: (data: BulkEnqueueRequest) => jobsAPI.bulkEnqueue(data),
-    onSuccess: (data) => {
-      setResult({ success_count: data.success_count, failure_count: data.failure_count });
+    onSuccess: (data, request) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.jobs.all });
       if (data.failure_count === 0) {
-        toast.success('Jobs enqueued successfully', {
-          description: `${data.success_count} job(s) added to queue`,
-        });
+        toast.success('Jobs enqueued successfully', { description: describeAdded(data) });
+        // Close at once: with the form still open, a second click sent the whole batch again.
+        handleOpenChange(false);
         onSuccess?.(data);
-        setTimeout(() => {
-          setOpen(false);
-          resetForm();
-        }, 1500);
-      } else {
-        toast.warning('Some jobs failed to enqueue', {
-          description: `${data.success_count} succeeded, ${data.failure_count} failed`,
-        });
+        return;
       }
+      // The others are in the queue already. Leave only the failed ones to be sent again.
+      setResult(data);
+      setJobsJson(
+        JSON.stringify(
+          data.failed.map((failure) => request.jobs[failure.index]),
+          null,
+          2
+        )
+      );
+      toast.warning('Some jobs failed to enqueue', {
+        description: `${data.success_count} succeeded, ${data.failure_count} failed`,
+      });
     },
     onError: (err) => {
       toast.error('Failed to enqueue jobs', {
@@ -76,10 +93,15 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
   const resetForm = () => {
     setQueueName('');
     setJobsJson('[\n  { "payload": { "key": "value" } },\n  { "payload": { "key": "value2" } }\n]');
-    setDefaultPriority(0);
+    setDefaultPriority('0');
     setDefaultMaxRetries('');
     setError('');
     setResult(null);
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) resetForm();
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -89,6 +111,12 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
 
     if (!queueName.trim()) {
       setError('Queue name is required');
+      return;
+    }
+
+    const priority = defaultPriority.trim() === '' ? 0 : parsePriority(defaultPriority);
+    if (priority === null) {
+      setError(PRIORITY_ERROR);
       return;
     }
 
@@ -117,19 +145,13 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
     bulkMutation.mutate({
       queue_name: queueName.trim(),
       jobs,
-      default_priority: defaultPriority,
+      default_priority: priority,
       default_max_retries: parseMaxRetries(defaultMaxRetries),
     });
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(isOpen) => {
-        setOpen(isOpen);
-        if (!isOpen) resetForm();
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button variant="outline">
           <Layers className="mr-2 h-4 w-4" />
@@ -144,7 +166,7 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="stack-y-4">
           {error && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
@@ -153,16 +175,25 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
           )}
 
           {result && (
-            <Alert variant={result.failure_count > 0 ? 'destructive' : 'default'}>
-              <CheckCircle className="h-4 w-4" />
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
               <AlertDescription>
-                {result.success_count} jobs enqueued successfully
-                {result.failure_count > 0 && `, ${result.failure_count} failed`}
+                <p>
+                  {describeAdded(result)}. {result.failure_count} of {result.total} failed:
+                </p>
+                <ul className="my-1 max-h-32 list-disc overflow-y-auto pl-4">
+                  {result.failed.map((failure) => (
+                    <li key={failure.index}>
+                      Job {failure.index + 1}: {failure.error}
+                    </li>
+                  ))}
+                </ul>
+                <p>Only the failed jobs are left below. Correct them and enqueue them again.</p>
               </AlertDescription>
             </Alert>
           )}
 
-          <div className="space-y-2">
+          <div className="stack-y-2">
             <Label htmlFor="queue">Queue Name *</Label>
             <Input
               id="queue"
@@ -174,18 +205,18 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
           </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
+            <div className="stack-y-2">
               <Label htmlFor="priority">Default Priority</Label>
               <Input
                 id="priority"
                 type="number"
-                min={-100}
-                max={100}
+                min={PRIORITY_MIN}
+                max={PRIORITY_MAX}
                 value={defaultPriority}
-                onChange={(e) => setDefaultPriority(parseInt(e.target.value) || 0)}
+                onChange={(e) => setDefaultPriority(e.target.value)}
               />
             </div>
-            <div className="space-y-2">
+            <div className="stack-y-2">
               <Label htmlFor="retries">Default Max Retries</Label>
               <Input
                 id="retries"
@@ -199,7 +230,7 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="stack-y-2">
             <Label htmlFor="jobs">Jobs (JSON Array) *</Label>
             <Textarea
               id="jobs"
@@ -218,7 +249,7 @@ export function BulkEnqueueDialog({ onSuccess }: BulkEnqueueDialogProps) {
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={bulkMutation.isPending}
             >
               Cancel

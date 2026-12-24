@@ -78,7 +78,7 @@ test.describe('live shell surfaces', () => {
     }
 
     await gotoApp(page, '/jobs');
-    await expect(page.getByLabel(/realtime/i).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByLabel(/^Realtime Live/).first()).toBeVisible({ timeout: 20_000 });
 
     const jobRes = await request.post(`${apiBase}/api/v1/jobs`, {
       headers: {
@@ -100,8 +100,7 @@ test.describe('live shell surfaces', () => {
     expect(created.id).toBeTruthy();
     const shortId = created.id!.slice(0, 8);
 
-    await expect(
-      page.getByText(shortId).or(page.getByText(qName)).or(page.getByText(jobType)).first()
-    ).toBeVisible({ timeout: 8_000 });
+    // Only the id: the queue name can be on the page before this job is.
+    await expect(page.getByText(shortId).first()).toBeVisible({ timeout: 8_000 });
   });
 });

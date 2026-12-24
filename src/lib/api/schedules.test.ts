@@ -52,6 +52,40 @@ describe('schedulesAPI', () => {
       expect(schedule.name).toBe('New Schedule');
     });
 
+    it('does not report a failure for a schedule that was created', async () => {
+      let created = 0;
+      server.use(
+        http.post(`${API_BASE}/api/v1/schedules`, () => {
+          created++;
+          return HttpResponse.json(
+            {
+              id: 'schedule-new',
+              name: 'Nightly',
+              cron_expression: '0 3 * * *',
+              next_run_at: null,
+            },
+            { status: 201 }
+          );
+        }),
+        // The rate limit is reached by the first request.
+        http.get(`${API_BASE}/api/v1/schedules/:id`, () =>
+          HttpResponse.json(
+            { code: 'RATE_LIMIT_EXCEEDED', message: 'Rate limit exceeded' },
+            { status: 429 }
+          )
+        )
+      );
+      const schedule = await schedulesAPI.create({
+        name: 'Nightly',
+        cron_expression: '0 3 * * *',
+        queue_name: 'default',
+        job_type: 'report',
+        payload: {},
+      });
+      expect(schedule.id).toBe('schedule-new');
+      expect(created).toBe(1);
+    });
+
     it('sends non-object payload_template without spreading it into an object', async () => {
       let posted: Record<string, unknown> | undefined;
       server.use(

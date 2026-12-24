@@ -32,7 +32,7 @@ describe('.dockerignore', () => {
       'package-lock.json',
       'astro.config.mjs',
       'tsconfig.json',
-      'tailwind.config.js',
+      'scripts',
     ];
     for (const entry of entries()) {
       const pattern = entry.replace(/\/$/, '');
@@ -60,6 +60,17 @@ describe('src/pages', () => {
     // code under src/lib (or src/test) and import the route module from there.
     const stray = pageFiles().filter((file) => /.(test|spec).[cm]?[jt]sx?$/.test(file));
     expect(stray).toEqual([]);
+  });
+});
+
+describe('page titles', () => {
+  it('leave the brand to the layout, which adds it', () => {
+    const pages = (readdirSync(resolve(ROOT, 'src/pages'), { recursive: true }) as string[]).filter(
+      (file) => file.endsWith('.astro')
+    );
+    expect(pages.length).toBeGreaterThan(20);
+    const doubled = pages.filter((file) => /title=[^\n]*Spooled/.test(read(`src/pages/${file}`)));
+    expect(doubled).toEqual([]);
   });
 });
 
@@ -93,6 +104,29 @@ describe('Kubernetes overlays', () => {
   });
 });
 
+describe('CI', () => {
+  /** The `needs` of a job in the workflow file. */
+  const needs = (job: string) => {
+    const body = read('.github/workflows/ci.yml').match(
+      new RegExp(`\\n  ${job}:\\n([\\s\\S]*?)(?=\\n  \\w+:\\n|$)`)
+    )?.[1];
+    return body?.match(/^ {4}needs: (.*)$/m)?.[1] ?? '';
+  };
+
+  it.each(['docker', 'release'])('the %s job publishes only after the browser tests', (job) => {
+    expect(needs(job)).toContain('e2e');
+    expect(needs(job)).toContain('build');
+  });
+});
+
+describe('the container', () => {
+  it('starts through the script that stops the server on SIGTERM', () => {
+    const dockerfile = read('Dockerfile');
+    expect(dockerfile).toMatch(/^COPY --from=builder .*\/app\/scripts\/serve\.mjs/m);
+    expect(dockerfile).toMatch(/^CMD \["node", "\.\/scripts\/serve\.mjs"\]$/m);
+  });
+});
+
 describe('Node version', () => {
   it('the image build, the runtime image and CI use the same Node major, 22 or newer', () => {
     const images = [
@@ -122,11 +156,11 @@ describe('runtime image dependencies', () => {
     expect(copy).toBeGreaterThan(prune);
   });
 
-  // Used only by `astro check` and `astro build` (astro.config.mjs, tailwind.config.js); the
+  // Used only by `astro check` and `astro build` (astro.config.mjs, global.css); the
   // server bundle in dist/server imports none of them.
   it.each([
     '@astrojs/check',
-    '@astrojs/tailwind',
+    '@tailwindcss/vite',
     'tailwindcss',
     'tailwindcss-animate',
     'typescript',

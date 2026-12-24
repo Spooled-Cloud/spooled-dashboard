@@ -2,9 +2,9 @@
  * Workflows API
  */
 
+import { payloadWithJobType } from './job-type';
 import { apiClient } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
-import { fetchAllPages } from './paging';
 import type {
   Workflow,
   WorkflowSummary,
@@ -22,7 +22,6 @@ export interface WorkflowJob {
   max_retries?: number;
   timeout_ms?: number;
   depends_on?: string[]; // References other job keys within the workflow
-  dependency_type?: 'success' | 'completion' | 'failure';
 }
 
 export interface CreateWorkflowRequest {
@@ -43,9 +42,7 @@ export interface CreateWorkflowResponse {
  * Map a dashboard workflow job onto the backend create body.
  *
  * The API has no `job_type` column (same as `POST /jobs`): the type is stored
- * inside `payload`. Timeouts are seconds. Unknown fields such as
- * `dependency_type` are dropped — the backend's `dependency_mode` is all/any,
- * not success/completion/failure, and `depends_on` is what wires the DAG.
+ * inside `payload`. Timeouts are seconds.
  */
 export function toBackendWorkflowJob(job: WorkflowJob): {
   key: string;
@@ -56,24 +53,10 @@ export function toBackendWorkflowJob(job: WorkflowJob): {
   max_retries?: number;
   timeout_seconds?: number;
 } {
-  const isPlainObject =
-    job.payload !== null && typeof job.payload === 'object' && !Array.isArray(job.payload);
-  let payload: unknown;
-  if (isPlainObject) {
-    payload =
-      job.job_type && typeof (job.payload as { job_type?: unknown }).job_type !== 'string'
-        ? { ...(job.payload as Record<string, unknown>), job_type: job.job_type }
-        : job.payload;
-  } else if (job.payload === undefined || job.payload === null) {
-    payload = job.job_type ? { job_type: job.job_type } : {};
-  } else {
-    payload = job.payload;
-  }
-
   return {
     key: job.key,
     queue_name: job.queue_name,
-    payload,
+    payload: payloadWithJobType(job.payload, job.job_type),
     depends_on: job.depends_on,
     priority: job.priority,
     max_retries: job.max_retries,
@@ -110,13 +93,16 @@ export function workflowPollInterval(status: string | undefined | null): number 
   return status === 'pending' || status === 'running' ? WORKFLOW_POLL_MS : false;
 }
 
+/** The list is larger than one workflow, and one that is stuck keeps it refreshing for ever. */
+export const WORKFLOW_LIST_POLL_MS = 5000;
+
 export function workflowListPollInterval(
   workflows: Array<{ status?: string }> | undefined
 ): number | false {
   if (!workflows?.some((workflow) => workflowPollInterval(workflow.status) !== false)) {
     return false;
   }
-  return WORKFLOW_POLL_MS;
+  return WORKFLOW_LIST_POLL_MS;
 }
 
 export interface WorkflowProgressCounts {
@@ -192,28 +178,29 @@ export function withPayloadJobType<T extends { job_type?: string; payload?: unkn
   };
 }
 
-/** `MAX_WORKFLOWS_PER_PAGE` on the backend; a larger limit is clamped. */
-export const WORKFLOWS_PAGE_SIZE = 100;
-/** Stop after this many pages (10,000 workflows) even if every page is full. */
-const WORKFLOWS_MAX_PAGES = 100;
+/** Workflows per page of the list. */
+export const WORKFLOWS_PAGE_SIZE = 50;
+
+export interface WorkflowPage {
+  workflows: WorkflowSummary[];
+  hasMore: boolean;
+}
 
 export const workflowsAPI = {
   /**
    * GET /api/v1/workflows
-   * Every workflow (summaries with job counts, not full job arrays), newest first.
-   *
-   * The backend returns 50 rows unless asked for more (at most 100 per page) and sends no
-   * total, so the list pages with limit/offset until a short page. Without paging, every
-   * workflow older than the newest 50 silently disappeared.
+   * One page of summaries (job counts, not full job arrays), newest first. The backend sends no
+   * total and no has-more header: one row more than the page says whether another one follows.
    */
-  list: (): Promise<WorkflowSummary[]> => {
-    return fetchAllPages(
-      (limit, offset) =>
-        apiClient.get<WorkflowSummary[]>(API_ENDPOINTS.WORKFLOWS.LIST, { limit, offset }),
-      (workflow) => workflow.id,
-      WORKFLOWS_PAGE_SIZE,
-      WORKFLOWS_MAX_PAGES
-    );
+  listPage: async (page = 1): Promise<WorkflowPage> => {
+    const rows = await apiClient.get<WorkflowSummary[]>(API_ENDPOINTS.WORKFLOWS.LIST, {
+      limit: WORKFLOWS_PAGE_SIZE + 1,
+      offset: (page - 1) * WORKFLOWS_PAGE_SIZE,
+    });
+    return {
+      workflows: rows.slice(0, WORKFLOWS_PAGE_SIZE),
+      hasMore: rows.length > WORKFLOWS_PAGE_SIZE,
+    };
   },
 
   /**
@@ -245,16 +232,16 @@ export const workflowsAPI = {
    * POST /api/v1/workflows/{id}/cancel
    * Cancel a workflow and all pending jobs
    */
-  cancel: (id: string): Promise<Workflow> => {
-    return apiClient.post<Workflow>(API_ENDPOINTS.WORKFLOWS.CANCEL(id));
+  cancel: (id: string): Promise<WorkflowSummary> => {
+    return apiClient.post<WorkflowSummary>(API_ENDPOINTS.WORKFLOWS.CANCEL(id));
   },
 
   /**
    * POST /api/v1/workflows/{id}/retry
    * Retry failed jobs in a workflow
    */
-  retry: (id: string): Promise<Workflow> => {
-    return apiClient.post<Workflow>(API_ENDPOINTS.WORKFLOWS.RETRY(id));
+  retry: (id: string): Promise<WorkflowSummary> => {
+    return apiClient.post<WorkflowSummary>(API_ENDPOINTS.WORKFLOWS.RETRY(id));
   },
 };
 
@@ -276,17 +263,29 @@ export function getWorkflowStatusInfo(status: WorkflowStatus): {
 } {
   switch (status) {
     case 'pending':
-      return { color: 'text-gray-600', bgColor: 'bg-gray-100', label: 'Pending' };
+      return { color: 'text-status-offline-foreground', bgColor: 'bg-gray-100', label: 'Pending' };
     case 'running':
-      return { color: 'text-blue-600', bgColor: 'bg-blue-100', label: 'Running' };
+      return {
+        color: 'text-status-scheduled-foreground',
+        bgColor: 'bg-blue-100',
+        label: 'Running',
+      };
     case 'completed':
-      return { color: 'text-green-600', bgColor: 'bg-green-100', label: 'Completed' };
+      return {
+        color: 'text-status-completed-foreground',
+        bgColor: 'bg-green-100',
+        label: 'Completed',
+      };
     case 'failed':
-      return { color: 'text-red-600', bgColor: 'bg-red-100', label: 'Failed' };
+      return { color: 'text-status-failed-text', bgColor: 'bg-red-100', label: 'Failed' };
     case 'cancelled':
-      return { color: 'text-orange-600', bgColor: 'bg-orange-100', label: 'Cancelled' };
+      return {
+        color: 'text-status-canceled-foreground',
+        bgColor: 'bg-orange-100',
+        label: 'Cancelled',
+      };
     default:
-      return { color: 'text-gray-600', bgColor: 'bg-gray-100', label: status };
+      return { color: 'text-status-offline-foreground', bgColor: 'bg-gray-100', label: status };
   }
 }
 

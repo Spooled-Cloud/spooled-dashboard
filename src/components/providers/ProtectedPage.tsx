@@ -1,4 +1,6 @@
 import { AuthGuard } from '@/components/auth/AuthGuard';
+import { SessionExpiryNotice } from '@/components/auth/SessionExpiryNotice';
+import { ErrorBoundary } from '@/components/error/ErrorBoundary';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { RuntimeConfigBootstrap } from '@/components/providers/RuntimeConfigBootstrap';
 import { RealtimeProvider } from '@/components/realtime/RealtimeProvider';
@@ -17,6 +19,7 @@ interface ProtectedPageProps {
  * 3. TanStack Query context is available
  * 4. Real-time WebSocket updates are enabled
  * 5. Toast notifications are available
+ * 6. A page that fails to render shows an error card instead of an empty content area
  */
 export function ProtectedPage({ children }: ProtectedPageProps) {
   return (
@@ -24,7 +27,8 @@ export function ProtectedPage({ children }: ProtectedPageProps) {
       <QueryProvider>
         <AuthGuard>
           <RealtimeProvider>
-            {children}
+            <SessionExpiryNotice />
+            <ErrorBoundary>{children}</ErrorBoundary>
             <Toaster richColors position="top-right" />
           </RealtimeProvider>
         </AuthGuard>

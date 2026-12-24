@@ -204,50 +204,6 @@ describe('organizationsAPI', () => {
       });
     });
   });
-
-  describe('getMembers', () => {
-    it('should fetch organization members', async () => {
-      const result = await organizationsAPI.getMembers('org-1');
-      expect(result).toBeDefined();
-      expect(Array.isArray(result)).toBe(true);
-      expect(result.length).toBeGreaterThan(0);
-    });
-
-    it('should return members with correct structure', async () => {
-      const result = await organizationsAPI.getMembers('org-1');
-      const member = result[0];
-      expect(member).toHaveProperty('id');
-      expect(member).toHaveProperty('email');
-      expect(member).toHaveProperty('role');
-      expect(member).toHaveProperty('joined_at');
-    });
-  });
-});
-
-describe('OrganizationMember interface', () => {
-  it('should match expected structure', () => {
-    const member = {
-      id: 'member-1',
-      user_id: 'user-1',
-      email: 'test@example.com',
-      name: 'Test User',
-      role: 'owner' as const,
-      joined_at: '2024-01-01T00:00:00Z',
-      invited_by: 'admin@example.com',
-    };
-
-    expect(member.id).toBe('member-1');
-    expect(member.role).toBe('owner');
-    expect(member.invited_by).toBe('admin@example.com');
-  });
-
-  it('should allow role values', () => {
-    const roles = ['owner', 'admin', 'member'] as const;
-    roles.forEach((role) => {
-      const member = { role };
-      expect(['owner', 'admin', 'member']).toContain(member.role);
-    });
-  });
 });
 
 describe('CreateOrganizationRequest interface', () => {

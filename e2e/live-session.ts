@@ -100,8 +100,8 @@ export const test = base.extend<object, { sessionState: SessionState }>({
     // Room for a few 20 s waits when the login rate limit is hit.
     { scope: 'worker', timeout: 240_000 },
   ],
-  storageState: async ({ sessionState }, use) => {
-    await use(sessionState);
+  storageState: async ({ sessionState }, provide) => {
+    await provide(sessionState);
   },
 });
 

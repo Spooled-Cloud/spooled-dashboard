@@ -1,10 +1,9 @@
 import { useRef, useState } from 'react';
 import { useForm, useFieldArray, useWatch, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { workflowsAPI } from '@/lib/api/workflows';
 import type { CreateWorkflowRequest } from '@/lib/api/workflows';
-import { queuesAPI } from '@/lib/api/queues';
 import { queryKeys } from '@/lib/query-client';
 import {
   Dialog,
@@ -30,6 +29,7 @@ import {
 } from '@/components/ui/select';
 import { Plus, Loader2, AlertCircle, GitBranch, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { QueueNameField } from '@/components/queues/QueueNameField';
 import { focusFirstFormError, useDialogFocusRestore } from '@/lib/utils/form';
 import {
   createDefaultJob,
@@ -79,19 +79,12 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
   const watchedJobs = useWatch({ control, name: 'jobs' });
   const tempIdSeq = useRef(0);
 
-  const { data: queues } = useQuery({
-    queryKey: queryKeys.queues.list(),
-    queryFn: () => queuesAPI.list(),
-    enabled: open,
-  });
-
   const createMutation = useMutation({
     mutationFn: (data: CreateWorkflowRequest) => workflowsAPI.create(data),
     onSuccess: (created) => {
       toast.success('Workflow created', { description: created.workflow_id });
       queryClient.invalidateQueries({ queryKey: queryKeys.workflows.all });
-      setOpen(false);
-      resetForm();
+      handleOpenChange(false);
       onSuccess?.(created.workflow_id);
     },
     onError: (err) => {
@@ -102,6 +95,11 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
   const resetForm = () => {
     reset(defaultWorkflowFormValues);
     setServerError(null);
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) resetForm();
   };
 
   const addJob = () => {
@@ -137,7 +135,6 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
         jobs: toWorkflowRequestJobs(values.jobs).map((job) => ({
           ...job,
           payload: {},
-          dependency_type: 'success',
         })),
       };
 
@@ -157,18 +154,9 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
   );
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (!nextOpen) resetForm();
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>{wrapTrigger(trigger ?? defaultTrigger)}</DialogTrigger>
-      <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-[700px]"
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
+      <DialogContent className="sm:max-w-[700px]" onCloseAutoFocus={onCloseAutoFocus}>
         <form onSubmit={onSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>Create New Workflow</DialogTitle>
@@ -242,7 +230,7 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
                 </p>
               )}
 
-              <div className="space-y-3" aria-labelledby="workflow-jobs-label">
+              <div className="stack-y-3" aria-labelledby="workflow-jobs-label">
                 {fields.map((job, index) => {
                   const jobErrors = errors.jobs?.[index];
                   const queueErrorId = fieldErrorId(`job-${index}-queue`);
@@ -269,7 +257,7 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
                           )}
                         </div>
                       </CardHeader>
-                      <CardContent className="space-y-3 p-3 pt-2">
+                      <CardContent className="stack-y-3 p-3 pt-2">
                         <div className="grid gap-1">
                           <Label htmlFor={`job-${index}-key`} className="text-xs">
                             Job Key *
@@ -289,7 +277,7 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
                           )}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <div className="grid gap-1">
                             <Label htmlFor={`job-${index}-queue`} className="text-xs">
                               Queue *
@@ -298,28 +286,18 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
                               control={control}
                               name={`jobs.${index}.queue_name`}
                               render={({ field }) => (
-                                <Select
+                                <QueueNameField
+                                  id={`job-${index}-queue`}
+                                  ref={field.ref}
                                   value={field.value}
-                                  onValueChange={field.onChange}
+                                  onChange={field.onChange}
+                                  onBlur={field.onBlur}
                                   disabled={isBusy}
-                                >
-                                  <SelectTrigger
-                                    id={`job-${index}-queue`}
-                                    aria-invalid={Boolean(jobErrors?.queue_name)}
-                                    aria-describedby={
-                                      jobErrors?.queue_name ? queueErrorId : undefined
-                                    }
-                                  >
-                                    <SelectValue placeholder="Select queue" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {queues?.map((q) => (
-                                      <SelectItem key={q.name} value={q.name}>
-                                        {q.name}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
+                                  aria-invalid={Boolean(jobErrors?.queue_name)}
+                                  aria-describedby={
+                                    jobErrors?.queue_name ? queueErrorId : undefined
+                                  }
+                                />
                               )}
                             />
                             {jobErrors?.queue_name && (
@@ -419,7 +397,7 @@ export function CreateWorkflowDialog({ trigger, onSuccess }: CreateWorkflowDialo
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={isBusy}
             >
               Cancel

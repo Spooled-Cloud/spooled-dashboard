@@ -7,6 +7,6 @@ export const prerender = false;
 const { id } = Astro.params;
 ---
 
-<BaseLayout title="Organization Detail - Admin - Spooled Cloud" noindex={true}>
+<BaseLayout title="Organization Detail - Admin" noindex={true}>
   <AdminOrganizationDetailShell client:load orgId={id!} />
 </BaseLayout>

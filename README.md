@@ -3,9 +3,9 @@
 A modern, real-time dashboard for managing job queues, workflows, and workers in the Spooled Cloud system.
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue)
-![Astro](https://img.shields.io/badge/Astro-5.18-purple)
-![React](https://img.shields.io/badge/React-19.2-blue)
+![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue)
+![Astro](https://img.shields.io/badge/Astro-7.5-purple)
+![React](https://img.shields.io/badge/React-19.3-blue)
 
 ## Features
 
@@ -55,7 +55,7 @@ For 5 copy/paste “real life” setups (Stripe → jobs, GitHub Actions → job
 
 ### Prerequisites
 
-- Node.js 22 LTS, 22.13.0 or newer
+- Node.js 26 LTS (22.23.4 or newer of the 22 line also works)
 - npm (the repository uses `package-lock.json`)
 - Spooled Backend running (see [spooled-backend](https://github.com/spooled-cloud/spooled-backend))
 
@@ -230,8 +230,9 @@ The dashboard uses API key-based authentication:
 1. Create organization via onboarding at `/onboarding` (or with admin key)
 2. Login with API key at `/` to exchange for JWT tokens
 3. The short-lived access token is persisted in `localStorage` by Zustand
-4. The refresh token remains memory-only and can renew the access token during the current page session
-5. Protected routes redirect to login if unauthenticated
+4. The refresh token of the login response is not kept: the session ends when the access token expires (24 hours by default), and a notice appears ten minutes before
+5. All tabs of a browser share one session: a sign-in or sign-out in one tab applies to the others
+6. Protected routes redirect to login if unauthenticated
 
 ### Admin Portal
 
@@ -243,12 +244,12 @@ The admin portal requires an `ADMIN_API_KEY` environment variable on the backend
 
 ## Real-time Updates
 
-WebSocket connection provides live updates:
+The API announces changes over a WebSocket, and the pages that show them read their data again:
 
-- Job status changes
-- Queue statistics
-- Worker heartbeats
-- Workflow progress
+- jobs: created, started, completed, failed and every other change of status
+- workers: registered, heartbeat, deregistered
+
+Queue pages also follow the statistics of their queue on an event stream. Everything else is polled.
 
 The connection indicator shows status in the header.
 

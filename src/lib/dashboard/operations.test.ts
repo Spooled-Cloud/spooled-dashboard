@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  homeWorkerHealth,
   mergeHomeQueues,
-  reconcileWorkerHealth,
+  overviewTime,
   scheduledCountFromOverview,
   scheduledCountFromStats,
+  uncountedBacklog,
   visibleHomeQueues,
   type ListedWorkerHealth,
 } from './operations';
@@ -48,6 +50,33 @@ describe('mergeHomeQueues', () => {
     ]);
   });
 
+  const twenty = Array.from({ length: 20 }, (_, i) => ({
+    name: `a${i}`,
+    pending: 1,
+    processing: 0,
+    paused: false,
+  }));
+
+  it('leaves the backlog of a queue open when the overview had no room for it', () => {
+    const merged = mergeHomeQueues(twenty, [{ name: 'webhooks', paused: false }]);
+    expect(merged.at(-1)).toEqual({
+      name: 'webhooks',
+      pending: null,
+      processing: null,
+      paused: false,
+    });
+    expect(visibleHomeQueues(merged).map((queue) => queue.name)).not.toContain('webhooks');
+  });
+
+  it('knows how many jobs are in the queues the overview did not count', () => {
+    expect(uncountedBacklog({ pending: 40_020, processing: 3 }, twenty)).toEqual({
+      pending: 40_000,
+      processing: 3,
+    });
+    expect(uncountedBacklog({ pending: 20, processing: 0 }, twenty)).toBeNull();
+    expect(uncountedBacklog({ pending: 50, processing: 0 }, twenty.slice(1))).toBeNull();
+  });
+
   it('keeps a paused empty queue visible past the backlog slice', () => {
     const busy = Array.from({ length: 6 }, (_, i) => ({
       name: `q${i}`,
@@ -64,72 +93,64 @@ describe('mergeHomeQueues', () => {
   });
 });
 
-describe('reconcileWorkerHealth', () => {
-  it('adds an offline worker the one-minute overview dropped', () => {
-    const health = reconcileWorkerHealth(
-      { total: 4, healthy: 4, unhealthy: 0 },
+describe('homeWorkerHealth', () => {
+  const overview = (total: number, healthy: number) => ({ total, healthy });
+  const LIMIT = 100;
+
+  it('keeps workers that were shut down apart from the ones in trouble', () => {
+    const health = homeWorkerHealth(
+      overview(24, 4),
       [
-        listed('active', 5_000),
-        listed('active', 5_000),
-        listed('idle', 5_000),
-        listed('active', 5_000),
-        listed('offline', 5 * 60_000),
+        ...Array.from({ length: 4 }, () => listed('active', 5_000)),
+        ...Array.from({ length: 20 }, () => listed('offline', 60 * 60_000)),
       ],
-      NOW
+      NOW,
+      LIMIT
     );
-    expect(health).toMatchObject({ total: 5, healthy: 4, unhealthy: 1 });
+    expect(health).toEqual({ healthy: 4, online: 4, unhealthy: 0, offline: 20 });
   });
 
-  it('counts a worker silent for two minutes as unhealthy even while its status is still active', () => {
-    const health = reconcileWorkerHealth(
-      { total: 1, healthy: 1, unhealthy: 0 },
-      [listed('active', 5_000), listed('active', 3 * 60_000)],
-      NOW
+  it('counts a degraded worker, and one that is silent but not marked offline yet', () => {
+    const health = homeWorkerHealth(
+      overview(3, 1),
+      [listed('active', 5_000), listed('degraded', 5_000), listed('idle', 3 * 60_000)],
+      NOW,
+      LIMIT
     );
-    expect(health).toMatchObject({ total: 2, healthy: 1, unhealthy: 1 });
+    expect(health).toEqual({ healthy: 1, online: 3, unhealthy: 2, offline: 0 });
   });
 
-  it('keeps a worker in the 60–120s gap healthy and in the ratio', () => {
-    const health = reconcileWorkerHealth(
-      { total: 1, healthy: 1, unhealthy: 0 },
-      [listed('active', 5_000), listed('idle', 90_000)],
-      NOW
+  it('does not count a worker that finishes its jobs before it stops', () => {
+    const health = homeWorkerHealth(
+      overview(2, 1),
+      [listed('active', 5_000), listed('draining', 5_000)],
+      NOW,
+      LIMIT
     );
-    expect(health).toMatchObject({ total: 2, healthy: 2, unhealthy: 0 });
+    expect(health).toEqual({ healthy: 1, online: 2, unhealthy: 0, offline: 0 });
   });
 
-  it('does not let an in-window degraded worker hide a dropped offline worker', () => {
-    const health = reconcileWorkerHealth(
-      { total: 2, healthy: 1, unhealthy: 1 },
-      [listed('active', 5_000), listed('degraded', 5_000), listed('offline', 5 * 60_000)],
-      NOW
+  it('takes the totals of the overview when the list is cut off', () => {
+    const health = homeWorkerHealth(
+      overview(150, 120),
+      Array.from({ length: LIMIT }, () => listed('active', 5_000)),
+      NOW,
+      LIMIT
     );
-    expect(health).toMatchObject({ total: 3, healthy: 1, unhealthy: 2 });
+    expect(health).toEqual({ healthy: 120, online: 120, unhealthy: 0, offline: 30 });
   });
 
-  it('trusts an overview that already covers the list', () => {
-    const health = reconcileWorkerHealth(
-      { total: 5, healthy: 4, unhealthy: 1 },
-      [listed('active', 5_000), listed('offline', 5 * 60_000)],
-      NOW
-    );
-    expect(health).toEqual({ total: 5, healthy: 4, unhealthy: 1 });
-  });
-
-  it('trusts an explicit offline count from a newer overview', () => {
-    const health = reconcileWorkerHealth(
-      { total: 4, healthy: 4, unhealthy: 0, offline: 1 },
-      [listed('offline', 5 * 60_000), listed('offline', 5 * 60_000)],
-      NOW
-    );
-    expect(health).toMatchObject({ total: 5, healthy: 4, unhealthy: 1 });
-  });
-
-  it('keeps the overview until the worker list has loaded', () => {
-    expect(reconcileWorkerHealth({ total: 4, healthy: 4, unhealthy: 0 }, undefined, NOW)).toEqual({
-      total: 4,
+  it('says that offline is unknown without the list', () => {
+    expect(homeWorkerHealth(overview(5, 4), undefined, NOW, LIMIT)).toEqual({
       healthy: 4,
+      online: 5,
       unhealthy: 0,
+      offline: null,
     });
+  });
+
+  it('measures silence with the clock of the server', () => {
+    expect(overviewTime({ started_at: at(90_000), uptime_seconds: 90 })).toBe(NOW);
+    expect(Math.abs(overviewTime(undefined) - Date.now())).toBeLessThan(1000);
   });
 });

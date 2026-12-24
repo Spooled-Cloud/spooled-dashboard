@@ -47,4 +47,19 @@ describe('AdminDashboard failure rate', () => {
     render(<AdminDashboard />);
     expect(await screen.findByText(expected)).toBeInTheDocument();
   });
+
+  it('counts scheduled jobs as active, like the organization list', async () => {
+    const stats = statsWith(0, 0);
+    server.use(
+      http.get(`${API_BASE}/api/v1/admin/stats`, () =>
+        HttpResponse.json({
+          ...stats,
+          jobs: { ...stats.jobs, total_active: 17, pending: 4, processing: 3 },
+        })
+      )
+    );
+    render(<AdminDashboard />);
+    const card = (await screen.findByText('Active Jobs')).parentElement!;
+    expect(card).toHaveTextContent('17');
+  });
 });

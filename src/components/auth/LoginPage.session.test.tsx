@@ -29,7 +29,6 @@ describe('LoginPage session replace', () => {
     sessionStorage.removeItem('redirect_after_login');
     useAuthStore.setState({
       accessToken: 'old-token',
-      refreshToken: 'old-refresh',
       expiresAt: Date.now() + 60_000,
       user: {
         organization_id: 'org-a',

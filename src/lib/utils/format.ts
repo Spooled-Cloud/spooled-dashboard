@@ -43,6 +43,21 @@ export function formatDuration(ms: number): string {
 }
 
 /**
+ * A configured limit in whole units: "45 s", "5 min", "1 h 30 min", "250 ms".
+ */
+export function formatTimeout(ms: number): string {
+  const whole = Math.round(ms);
+  const units: [number, string][] = [
+    [Math.floor(whole / 3600000), 'h'],
+    [Math.floor(whole / 60000) % 60, 'min'],
+    [Math.floor(whole / 1000) % 60, 's'],
+    [whole % 1000, 'ms'],
+  ];
+  const parts = units.filter(([n]) => n > 0).map(([n, unit]) => `${n} ${unit}`);
+  return parts.join(' ') || '0 ms';
+}
+
+/**
  * Format relative time
  */
 export function formatRelativeTime(date: string | Date): string {

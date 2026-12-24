@@ -12,7 +12,9 @@ import {
 } from '@/test/design-tokens';
 
 const SRC = resolve(__dirname, '..');
-const tailwindConfig = readFileSync(resolve(SRC, '..', 'tailwind.config.js'), 'utf8');
+const utilities = readFileSync(resolve(SRC, 'styles', 'global.css'), 'utf8').split(
+  '@layer base'
+)[0];
 
 /** Status colours that have a dark text token (`--status-NAME-text`) next to their solid fill. */
 const TEXT_TOKENS = Object.keys(themeTokens('light'))
@@ -30,9 +32,11 @@ describe('status text tokens', () => {
     }
   });
 
-  it('are reachable as text-status-NAME-text in tailwind.config.js', () => {
+  it('are reachable as text-status-NAME-text in the theme in global.css', () => {
     for (const name of TEXT_TOKENS) {
-      expect(tailwindConfig).toContain(`'var(--${name}-text)'`);
+      expect(utilities).toContain(
+        `--color-${name.replace('status-', 'status-')}-text: var(--${name}-text);`
+      );
     }
   });
 });
@@ -56,6 +60,13 @@ describe.each(THEMES)('status text contrast, %s theme', (theme) => {
       expect(contrastRatio(text, blend(fill, card, alpha))).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
       expect(contrastRatio(text, blend(fill, page, alpha))).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
     });
+  });
+});
+
+describe.each(THEMES)('the menu, %s theme', (theme) => {
+  it.each(['--sidebar', '--sidebar-active'])('is readable on %s', (ground) => {
+    const text = tokenColor(theme, '--sidebar-text');
+    expect(contrastRatio(text, tokenColor(theme, ground))).toBeGreaterThanOrEqual(WCAG_AA_TEXT);
   });
 });
 
@@ -99,8 +110,8 @@ describe('solid-fill foreground tokens', () => {
 
   it('are not aliased to another tailwind colour', () => {
     for (const name of solidOnly) {
-      const uses = tailwindConfig.split(`'var(--${name}-foreground)'`).length - 1;
-      expect(uses, `--${name}-foreground in tailwind.config.js`).toBe(1);
+      const uses = utilities.split(`var(--${name}-foreground);`).length - 1;
+      expect(uses, `--${name}-foreground in the theme in global.css`).toBe(1);
     }
   });
 

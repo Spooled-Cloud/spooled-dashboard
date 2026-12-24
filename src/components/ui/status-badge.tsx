@@ -25,12 +25,12 @@ interface StatusConfig {
 const statusConfigs: Record<StatusVariant, StatusConfig> = {
   pending: {
     label: 'Pending',
-    className: 'border-status-pending/50 bg-status-pending/10 text-status-pending-foreground',
+    className: 'text-status-pending-foreground',
     icon: Clock,
   },
   scheduled: {
     label: 'Scheduled',
-    className: 'border-status-scheduled/50 bg-status-scheduled/10 text-status-scheduled-foreground',
+    className: 'text-status-scheduled-foreground',
     icon: Calendar,
   },
   processing: {
@@ -41,47 +41,47 @@ const statusConfigs: Record<StatusVariant, StatusConfig> = {
   },
   completed: {
     label: 'Completed',
-    className: 'border-status-completed/50 bg-status-completed/10 text-status-completed-foreground',
+    className: 'text-status-completed-foreground',
     icon: CheckCircle2,
   },
   failed: {
     label: 'Failed',
-    className: 'border-status-failed/50 bg-status-failed/10 text-status-failed-text',
+    className: 'text-status-failed-text',
     icon: XCircle,
   },
   cancelled: {
     label: 'Cancelled',
-    className: 'border-status-canceled/50 bg-status-canceled/10 text-status-canceled-foreground',
+    className: 'text-status-canceled-foreground',
     icon: Ban,
   },
   deadletter: {
     label: 'Dead Letter',
-    className: 'border-status-failed/50 bg-status-failed/20 text-status-failed-text',
+    className: 'text-status-failed-text',
     icon: AlertTriangle,
   },
   paused: {
     label: 'Paused',
-    className: 'border-status-paused/50 bg-status-paused/10 text-status-paused-foreground',
+    className: 'text-status-paused-foreground',
     icon: Pause,
   },
   active: {
     label: 'Active',
-    className: 'border-status-completed/50 bg-status-completed/10 text-status-completed-foreground',
+    className: 'text-status-completed-foreground',
     icon: CheckCircle2,
   },
   inactive: {
     label: 'Inactive',
-    className: 'border-status-offline/50 bg-status-offline/10 text-status-offline-foreground',
+    className: 'text-status-offline-foreground',
     icon: Pause,
   },
   healthy: {
     label: 'Healthy',
-    className: 'border-status-completed/50 bg-status-completed/10 text-status-completed-foreground',
+    className: 'text-status-completed-foreground',
     icon: CheckCircle2,
   },
   unhealthy: {
     label: 'Unhealthy',
-    className: 'border-status-degraded/50 bg-status-degraded/10 text-status-degraded-foreground',
+    className: 'text-status-degraded-foreground',
     icon: AlertTriangle,
   },
 };

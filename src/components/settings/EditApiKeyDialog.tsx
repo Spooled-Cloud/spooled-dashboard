@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiKeysAPI, getApiKeyStatus } from '@/lib/api/api-keys';
+import {
+  API_KEY_NAME_MAX_LENGTH,
+  apiKeyNameError,
+  apiKeysAPI,
+  getApiKeyStatus,
+} from '@/lib/api/api-keys';
 import type { APIKey, UpdateAPIKeyRequest } from '@/lib/api/api-keys';
 import { APIError } from '@/lib/api/client';
 import { queryKeys } from '@/lib/query-client';
@@ -19,9 +24,6 @@ import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Loader2, AlertCircle, Save } from 'lucide-react';
 import { toast } from 'sonner';
-
-/** Backend limit on an API key name (`UpdateApiKeyRequest`). */
-export const API_KEY_NAME_MAX_LENGTH = 100;
 
 const SESSION_KEY_SWITCH_OFF_MESSAGE =
   'This key is your current dashboard session, so it cannot be switched off here. Sign out instead, or switch it off from another session.';
@@ -91,12 +93,9 @@ export function EditApiKeyDialog({
     setError(null);
 
     const trimmed = name.trim();
-    if (!trimmed) {
-      setError('API key name is required');
-      return;
-    }
-    if (trimmed.length > API_KEY_NAME_MAX_LENGTH) {
-      setError(`API key name must be at most ${API_KEY_NAME_MAX_LENGTH} characters`);
+    const nameError = trimmed === apiKey.name ? null : apiKeyNameError(trimmed);
+    if (nameError) {
+      setError(nameError);
       return;
     }
 

@@ -22,13 +22,15 @@ export function QuickStatusLookup() {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [results, setResults] = useState<BatchJobStatus[] | null>(null);
+  const [notFound, setNotFound] = useState<string[]>([]);
 
   const lookupMutation = useMutation({
     mutationFn: async (ids: string[]) => {
       return jobsAPI.batchStatus(ids);
     },
-    onSuccess: (data) => {
+    onSuccess: (data, ids) => {
       setResults(data);
+      setNotFound(ids.filter((id) => !data.some((job) => job.id === id)));
       if (data.length === 0) {
         toast.info('No jobs found', { description: 'None of the provided IDs matched any jobs' });
       }
@@ -42,10 +44,7 @@ export function QuickStatusLookup() {
 
   const handleLookup = () => {
     // Parse job IDs from input (comma, newline, or space separated)
-    const ids = input
-      .split(/[,\n\s]+/)
-      .map((id) => id.trim())
-      .filter((id) => id.length > 0);
+    const ids = [...new Set(input.split(/[,\s]+/).filter(Boolean))];
 
     if (ids.length === 0) {
       toast.warning('No job IDs provided', { description: 'Enter at least one job ID' });
@@ -63,6 +62,7 @@ export function QuickStatusLookup() {
   const handleReset = () => {
     setInput('');
     setResults(null);
+    setNotFound([]);
   };
 
   const statusSummary = results
@@ -91,9 +91,10 @@ export function QuickStatusLookup() {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="stack-y-4">
           <div>
             <Textarea
+              aria-label="Job IDs"
               placeholder="Paste job IDs here...&#10;&#10;e.g.&#10;550e8400-e29b-41d4-a716-446655440000&#10;job_abc123, job_def456"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -128,9 +129,9 @@ export function QuickStatusLookup() {
 
           {/* Results */}
           {results && results.length > 0 && (
-            <div className="space-y-3">
+            <div className="stack-y-3">
               {/* Summary */}
-              <div className="bg-muted/50 flex flex-wrap gap-2 rounded-lg p-3">
+              <div className="flex flex-wrap gap-2 rounded-lg p-3">
                 <span className="text-sm font-medium">Summary:</span>
                 {Object.entries(statusSummary).map(([status, count]) => (
                   <Badge key={status} variant="outline" className="text-xs">
@@ -140,20 +141,20 @@ export function QuickStatusLookup() {
               </div>
 
               {/* Results Table */}
-              <div className="max-h-64 overflow-y-auto rounded-lg border">
+              <div className="max-h-64 overflow-auto rounded-lg border">
                 <table className="w-full text-sm">
-                  <thead className="bg-muted/80 sticky top-0 border-b backdrop-blur-sm">
+                  <thead className="sticky top-0 border-b backdrop-blur-xs">
                     <tr>
                       <th className="p-2 text-left font-medium">Job ID</th>
                       <th className="p-2 text-left font-medium">Status</th>
                       <th className="p-2 text-left font-medium">Queue</th>
-                      <th className="p-2 text-center font-medium">Attempt</th>
+                      <th className="p-2 text-center font-medium">Retries</th>
                       <th className="p-2 text-left font-medium">Created</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
                     {results.map((job) => (
-                      <tr key={job.id} className="hover:bg-muted/30">
+                      <tr key={job.id} className="">
                         <td className="p-2">
                           <div className="flex items-center gap-1">
                             <a
@@ -189,8 +190,19 @@ export function QuickStatusLookup() {
             </div>
           )}
 
+          {results && results.length > 0 && notFound.length > 0 && (
+            <div role="status" className="rounded-lg border border-amber-500/50 p-3 text-sm">
+              <p className="font-medium">Not found: {notFound.length}</p>
+              <ul className="mt-1 max-h-32 overflow-y-auto font-mono text-xs break-all text-muted-foreground">
+                {notFound.map((id) => (
+                  <li key={id}>{id}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {results && results.length === 0 && (
-            <div className="bg-muted/50 flex items-center justify-center gap-2 rounded-lg p-6 text-muted-foreground">
+            <div className="flex items-center justify-center gap-2 rounded-lg p-6 text-muted-foreground">
               <AlertCircle className="h-5 w-5" />
               <span>No matching jobs found</span>
             </div>

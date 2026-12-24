@@ -1,27 +1,38 @@
 /**
  * Home-page figures the overview payload does not always carry.
  *
- * Backend 0.1.127 omits scheduled job counts, drops workers whose heartbeat
- * is older than a minute, and builds the queue list from job rows (so a
- * configured queue with nothing left to count disappears). A later backend
- * fills those in. These helpers prefer the overview field when it is present
- * and otherwise reconstruct the same number from the list endpoints, which
- * already return the missing rows.
+ * It counts at most 20 queues, does not say how many workers are offline, and backend 0.1.127
+ * omits scheduled jobs. These helpers take the overview field when it is present, otherwise
+ * the list endpoints, and leave a figure open that neither of them has: a missing count is
+ * not a zero.
  */
 
 export interface HomeQueueRow {
+  name: string;
+  /** `null` when the overview did not count this queue. */
+  pending: number | null;
+  processing: number | null;
+  paused: boolean;
+}
+
+interface OverviewQueue {
   name: string;
   pending: number;
   processing: number;
   paused: boolean;
 }
 
-export interface WorkerHealthCounts {
-  total: number;
+/** The overview lists at most this many queues: paused ones first, then by name. */
+export const OVERVIEW_QUEUE_LIMIT = 20;
+
+export interface HomeWorkerHealth {
   healthy: number;
+  /** Workers that are not offline; every worker while `offline` is unknown. */
+  online: number;
+  /** Over capacity, or without a heartbeat for two minutes and not marked offline yet. */
   unhealthy: number;
-  /** Set when the overview itself counts workers past the heartbeat window. */
-  offline?: number;
+  /** Stopped or gone: the API does not say which. `null` when the list could not be read. */
+  offline: number | null;
 }
 
 export interface ListedWorkerHealth {
@@ -29,10 +40,7 @@ export interface ListedWorkerHealth {
   last_heartbeat?: string;
 }
 
-/** Heartbeat window the 0.1.127 overview uses to drop a worker from both sides. */
-export const OVERVIEW_HEARTBEAT_WINDOW_MS = 60_000;
-
-/** Same cutoff the reaper uses before it stores `offline`. */
+/** Same cutoff the backend uses before it stores `offline`. */
 export const WORKER_OFFLINE_AFTER_MS = 120_000;
 
 function nonNeg(value: unknown): number {
@@ -71,16 +79,17 @@ export function scheduledCountFromStats(
 }
 
 /**
- * Overview queues are job aggregates capped at 20 names. `configured` is
- * `GET /queues` (queue_config). A name only the config list has is shown with
- * an empty backlog; a name the overview already has keeps the overview's
- * pause flag and counts, because that row joined queue_config itself.
+ * The overview's queues plus the ones only `GET /queues` has (`configured`). A name the
+ * overview has keeps its pause flag and counts, because that row joined queue_config itself.
+ * A name it lacks has no jobs as long as the overview is not full; with 20 rows it may simply
+ * not have been counted, and its backlog is unknown.
  */
 export function mergeHomeQueues(
-  overview: HomeQueueRow[] | undefined,
+  overview: OverviewQueue[] | undefined,
   configured: Array<{ name: string; paused: boolean }> | undefined
 ): HomeQueueRow[] {
   const byName = new Map<string, HomeQueueRow>();
+  const uncounted = (overview?.length ?? 0) >= OVERVIEW_QUEUE_LIMIT ? null : 0;
   for (const queue of overview ?? []) {
     if (!queue?.name) continue;
     byName.set(queue.name, {
@@ -94,18 +103,39 @@ export function mergeHomeQueues(
     if (!queue?.name || byName.has(queue.name)) continue;
     byName.set(queue.name, {
       name: queue.name,
-      pending: 0,
-      processing: 0,
+      pending: uncounted,
+      processing: uncounted,
       paused: Boolean(queue.paused),
     });
   }
   return [...byName.values()];
 }
 
+/**
+ * Jobs in queues the overview did not count: the organization's totals minus the queues it
+ * lists. `null` when it lists every queue.
+ */
+export function uncountedBacklog(
+  jobs: { pending: number; processing: number } | undefined,
+  overview: OverviewQueue[] | undefined
+): { pending: number; processing: number } | null {
+  if (!jobs || !overview || overview.length < OVERVIEW_QUEUE_LIMIT) return null;
+  const rest = (key: 'pending' | 'processing') =>
+    Math.max(0, nonNeg(jobs[key]) - overview.reduce((sum, queue) => sum + nonNeg(queue[key]), 0));
+  const backlog = { pending: rest('pending'), processing: rest('processing') };
+  return backlog.pending + backlog.processing > 0 ? backlog : null;
+}
+
+/** Pending plus processing; a queue without counts sorts behind the counted ones. */
+export function queueBacklog(queue: Pick<HomeQueueRow, 'pending' | 'processing'>): number {
+  if (queue.pending === null || queue.processing === null) return -1;
+  return queue.pending + queue.processing;
+}
+
 /** Busiest queues, plus any paused queue the backlog slice would hide. */
 export function visibleHomeQueues(queues: HomeQueueRow[], limit = 6): HomeQueueRow[] {
   const sorted = [...queues].sort((a, b) => {
-    const backlog = b.pending + b.processing - (a.pending + a.processing);
+    const backlog = queueBacklog(b) - queueBacklog(a);
     if (backlog !== 0) return backlog;
     return a.name.localeCompare(b.name);
   });
@@ -116,87 +146,102 @@ export function visibleHomeQueues(queues: HomeQueueRow[], limit = 6): HomeQueueR
 }
 
 /**
- * True when 0.1.127's overview would have dropped this worker: stored
- * `offline`, or no heartbeat inside the one-minute window.
+ * The clock of the server when it built the overview, so that a browser clock that is minutes
+ * off does not make every worker look silent.
  */
-function droppedByMinuteWindow(worker: ListedWorkerHealth, now: number): boolean {
-  if (worker.status === 'offline') return true;
-  const age = ageMs(worker.last_heartbeat, now);
-  return age !== null && age >= OVERVIEW_HEARTBEAT_WINDOW_MS;
+export function overviewTime(
+  system: { started_at?: string; uptime_seconds?: number } | undefined
+): number {
+  const startedAt = Date.parse(system?.started_at ?? '');
+  const uptime = system?.uptime_seconds;
+  if (!Number.isFinite(startedAt) || typeof uptime !== 'number') return Date.now();
+  return startedAt + uptime * 1000;
 }
 
 /**
- * A dropped worker counts as unhealthy once the reaper would (offline,
- * degraded, draining, or silent for two minutes). A healthy worker in the
- * 60–120s gap is still healthy; it is only missing from the old ratio.
- */
-function droppedWorkerIsUnhealthy(worker: ListedWorkerHealth, now: number): boolean {
-  if (worker.status !== 'active' && worker.status !== 'idle') return true;
-  const age = ageMs(worker.last_heartbeat, now);
-  return age !== null && age >= WORKER_OFFLINE_AFTER_MS;
-}
-
-/**
- * Workers the one-minute overview already counted as unhealthy: degraded or
- * draining with a fresh heartbeat. Their share of `unhealthy` must not be
- * mistaken for a silent worker the overview included.
- */
-function unhealthyInsideOverviewWindow(worker: ListedWorkerHealth, now: number): boolean {
-  if (droppedByMinuteWindow(worker, now)) return false;
-  return worker.status !== 'active' && worker.status !== 'idle';
-}
-
-/**
- * Home "workers healthy" ratio.
+ * Home "workers healthy" figures.
  *
- * When the overview total already covers every worker the list returned, the
- * backend is counting silent workers itself: use those numbers. Otherwise
- * (0.1.127) add the listed workers the one-minute window dropped. `listed`
- * undefined means the list has not loaded; an empty list is not proof the
- * overview is wrong (the list is capped), so both keep the overview.
+ * The overview's `unhealthy` is total minus healthy, so it also counts every worker that was
+ * shut down on purpose in the last seven days: a normal release looked like an incident for a
+ * week. The worker list tells offline workers apart. It stops at `listLimit` rows, most recent
+ * heartbeat first; beyond that the totals of the overview are the better ones.
  */
-export function reconcileWorkerHealth(
-  overview: WorkerHealthCounts | undefined,
+export function homeWorkerHealth(
+  overview: { total: number; healthy: number } | undefined,
   listed: ListedWorkerHealth[] | undefined,
-  now = Date.now()
-): WorkerHealthCounts {
-  const healthy = nonNeg(overview?.healthy);
-  const reportedUnhealthy = nonNeg(overview?.unhealthy);
+  now: number,
+  listLimit: number
+): HomeWorkerHealth {
+  const reportedHealthy = nonNeg(overview?.healthy);
   const reportedTotal = nonNeg(overview?.total);
-
-  if (overview && typeof overview.offline === 'number' && Number.isFinite(overview.offline)) {
-    const offline = nonNeg(overview.offline);
-    const unhealthy = Math.max(reportedUnhealthy, offline);
-    return {
-      total: Math.max(reportedTotal, healthy + unhealthy),
-      healthy,
-      unhealthy,
-    };
+  if (!listed) {
+    return { healthy: reportedHealthy, online: reportedTotal, unhealthy: 0, offline: null };
   }
 
-  const base: WorkerHealthCounts = {
-    total: reportedTotal,
-    healthy,
-    unhealthy: reportedUnhealthy,
-  };
-  if (!listed || listed.length === 0) return base;
-  if (base.total >= listed.length) return base;
-
-  const dropped = listed.filter((worker) => droppedByMinuteWindow(worker, now));
-  const droppedUnhealthy = dropped.filter((worker) => droppedWorkerIsUnhealthy(worker, now)).length;
-  const droppedHealthy = dropped.length - droppedUnhealthy;
-  const inWindowUnhealthy = listed.filter((worker) =>
-    unhealthyInsideOverviewWindow(worker, now)
+  const silent = (worker: ListedWorkerHealth) =>
+    (ageMs(worker.last_heartbeat, now) ?? 0) >= WORKER_OFFLINE_AFTER_MS;
+  const onlineRows = listed.filter((worker) => worker.status !== 'offline');
+  const unhealthy = onlineRows.filter(
+    (worker) => worker.status === 'degraded' || silent(worker)
   ).length;
-  const silentAlreadyCounted = Math.max(0, base.unhealthy - inWindowUnhealthy);
-  const silentMissing = Math.max(0, droppedUnhealthy - silentAlreadyCounted);
-  const gap = listed.length - base.total;
-  const addUnhealthy = Math.min(silentMissing, gap);
-  const addHealthy = Math.min(droppedHealthy, gap - addUnhealthy);
+  const healthyRows = onlineRows.filter(
+    (worker) => (worker.status === 'active' || worker.status === 'idle') && !silent(worker)
+  ).length;
 
-  return {
-    total: base.total + addUnhealthy + addHealthy,
-    healthy: base.healthy + addHealthy,
-    unhealthy: base.unhealthy + addUnhealthy,
-  };
+  if (listed.length < listLimit) {
+    return {
+      healthy: healthyRows,
+      online: onlineRows.length,
+      unhealthy,
+      offline: listed.length - onlineRows.length,
+    };
+  }
+  const healthy = Math.max(reportedHealthy, healthyRows);
+  const online = healthy + (onlineRows.length - healthyRows);
+  return { healthy, online, unhealthy, offline: Math.max(0, reportedTotal - online) };
+}
+
+/** Threads in the live drawing of the home page, the one for "other queues" not counted. */
+export const LIVE_LANES = 5;
+
+export interface LiveLane {
+  /** `null` for the lane that stands for all queues without one of their own. */
+  name: string | null;
+  label: string;
+  pending: number;
+  processing: number;
+  paused: boolean;
+}
+
+/**
+ * The queues with the most work, by name so that a lane keeps its place while numbers change,
+ * and one lane for the rest.
+ */
+export function liveLanes(
+  queues: HomeQueueRow[],
+  jobs: { pending: number; processing: number } | undefined
+): LiveLane[] {
+  const top = visibleHomeQueues(queues, LIVE_LANES)
+    .slice(0, LIVE_LANES)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const lanes: LiveLane[] = top.map((queue) => ({
+    name: queue.name,
+    label: queue.name,
+    pending: nonNeg(queue.pending ?? 0),
+    processing: nonNeg(queue.processing ?? 0),
+    paused: queue.paused,
+  }));
+  const others = queues.length - top.length;
+  if (others > 0) {
+    const rest = (key: 'pending' | 'processing') =>
+      Math.max(0, nonNeg(jobs?.[key] ?? 0) - lanes.reduce((sum, lane) => sum + lane[key], 0));
+    lanes.push({
+      name: null,
+      label: others === 1 ? '1 other queue' : `${others} other queues`,
+      pending: rest('pending'),
+      processing: rest('processing'),
+      paused: false,
+    });
+  }
+  return lanes;
 }

@@ -45,4 +45,8 @@ describe('cn', () => {
   it('should handle empty strings', () => {
     expect(cn('', 'foo', '', 'bar', '')).toBe('foo bar');
   });
+
+  it('keeps one stack-y class, the last one', () => {
+    expect(cn('flex stack-y-1.5', 'stack-y-0')).toBe('flex stack-y-0');
+  });
 });

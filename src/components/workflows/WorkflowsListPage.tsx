@@ -1,15 +1,22 @@
+import { useEffect, useState } from 'react';
 import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { FeatureGate } from '@/components/providers/FeatureGate';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Note } from '@/components/ui/panel';
+import { PageHeader } from '@/components/ui/page-header';
 import { Badge } from '@/components/ui/badge';
+import { DataTablePagination } from '@/components/ui/data-table';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import {
   workflowsAPI,
   canCancelWorkflow,
   getWorkflowStatusInfo,
   workflowListPollInterval,
+  WORKFLOWS_PAGE_SIZE,
 } from '@/lib/api/workflows';
 import { queryKeys } from '@/lib/query-client';
 import { formatRelativeTime } from '@/lib/utils/format';
@@ -68,7 +75,15 @@ function WorkflowProgress({ workflow }: { workflow: WorkflowSummary }) {
 
   const successPercent = (completed / total) * 100;
   const failedPercent = (failed / total) * 100;
-  const pendingPercent = 100 - successPercent - failedPercent;
+  const restPercent = Math.max(0, 100 - successPercent - failedPercent);
+  // The list has no count of cancelled steps. The rest is under way only while the workflow
+  // runs; in a cancelled one it was cancelled.
+  const restColor =
+    workflow.status === 'running'
+      ? 'bg-blue-500'
+      : workflow.status === 'cancelled'
+        ? 'bg-orange-500'
+        : 'bg-transparent';
 
   return (
     <div className="w-full">
@@ -84,8 +99,9 @@ function WorkflowProgress({ workflow }: { workflow: WorkflowSummary }) {
           style={{ width: `${successPercent}%` }}
         />
         <div
-          className="h-full bg-blue-500 transition-all"
-          style={{ width: `${pendingPercent > 0 ? pendingPercent : 0}%` }}
+          className={`h-full transition-all ${restColor}`}
+          style={{ width: `${restPercent}%` }}
+          data-testid={`workflow-rest-${workflow.id}`}
         />
         <div className="h-full bg-red-500 transition-all" style={{ width: `${failedPercent}%` }} />
       </div>
@@ -96,18 +112,34 @@ function WorkflowProgress({ workflow }: { workflow: WorkflowSummary }) {
 function WorkflowsListContent() {
   const queryClient = useQueryClient();
 
+  const [page, setPage] = useState(1);
+
   const {
-    data: workflows,
-    isLoading,
+    data: listed,
+    isLoading: isPendingLoad,
     error,
     refetch,
+    errorUpdateCount,
   } = useQuery({
-    queryKey: queryKeys.workflows.list({}),
-    queryFn: () => workflowsAPI.list(),
+    queryKey: queryKeys.workflows.list({ page }),
+    queryFn: () => workflowsAPI.listPage(page),
     // A pending workflow stays pending until a job starts. Without this poll
     // the open list never leaves the status it first loaded.
-    refetchInterval: (query) => workflowListPollInterval(query.state.data),
+    refetchInterval: (query) => workflowListPollInterval(query.state.data?.workflows),
   });
+  const workflows = listed?.workflows;
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: listed,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
+  });
+
+  // Old workflows are removed after the retention time: a later page can become empty.
+  const pastTheEnd = page > 1 && workflows?.length === 0;
+  useEffect(() => {
+    if (pastTheEnd) setPage((current) => Math.max(1, current - 1));
+  }, [pastTheEnd, page]);
 
   const cancelMutation = useMutation({
     mutationFn: (id: string) => workflowsAPI.cancel(id),
@@ -148,56 +180,44 @@ function WorkflowsListContent() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Workflows</h1>
-          <p className="text-muted-foreground">Manage job workflows with dependencies</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-          <CreateWorkflowDialog
-            onSuccess={() => {
-              refetch();
-            }}
-          />
-        </div>
-      </div>
+    <div className="stack-y-6">
+      <PageHeader
+        title="Workflows"
+        description="Manage job workflows with dependencies"
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+            <CreateWorkflowDialog
+              onSuccess={() => {
+                refetch();
+              }}
+            />
+          </>
+        }
+      />
 
-      {/* Info Card */}
-      <Card className="border-purple-500/50 bg-purple-500/5">
-        <CardContent className="p-4">
-          <div className="flex gap-3">
-            <GitBranch className="mt-0.5 h-5 w-5 flex-shrink-0 text-purple-600" />
-            <div>
-              <p className="text-sm font-medium text-purple-700">Job Dependency Management</p>
-              <p className="text-sm text-purple-600/80">
-                Workflows allow you to define job dependencies and execute jobs in the correct
-                order.
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+      <Note>
+        Workflows allow you to define job dependencies and execute jobs in the correct order.
+      </Note>
+
+      <RefreshFailed error={refreshError} />
 
       {/* Workflows List */}
       <Card>
         <CardContent className="p-0">
-          {isLoading ? (
-            <div className="space-y-3 p-4">
+          {isLoading || pastTheEnd ? (
+            <div className="stack-y-3 p-4">
               {[1, 2, 3].map((i) => (
                 <Skeleton key={i} className="h-32 w-full" />
               ))}
             </div>
-          ) : error ? (
+          ) : loadError ? (
             <div className="p-8 text-center">
               <p className="text-destructive">Failed to load workflows</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {error instanceof Error ? error.message : 'An error occurred'}
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">{loadError.message}</p>
             </div>
           ) : !workflows || workflows.length === 0 ? (
             <div className="p-8 text-center text-muted-foreground">
@@ -208,13 +228,13 @@ function WorkflowsListContent() {
           ) : (
             <div className="divide-y">
               {workflows.map((workflow) => (
-                <div key={workflow.id} className="hover:bg-muted/30 p-6 transition-colors">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="mb-2 flex items-center gap-3">
+                <div key={workflow.id} className="px-5 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                    <div className="min-w-0 flex-1 basis-72">
+                      <div className="flex flex-wrap items-center gap-2">
                         <a
                           href={`/workflows/${workflow.id}`}
-                          className="text-lg font-semibold transition-colors hover:text-primary"
+                          className="font-semibold break-all transition-colors hover:text-primary"
                         >
                           {workflow.name}
                         </a>
@@ -222,18 +242,15 @@ function WorkflowsListContent() {
                       </div>
 
                       {workflow.description && (
-                        <p className="mb-3 text-sm text-muted-foreground">{workflow.description}</p>
+                        <p className="text-sm text-muted-foreground">{workflow.description}</p>
                       )}
 
-                      <div className="mb-4 max-w-md">
+                      <div className="my-1.5 max-w-md">
                         <WorkflowProgress workflow={workflow} />
                       </div>
 
-                      <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                        <span className="flex items-center gap-1">
-                          <GitBranch className="h-3 w-3" />
-                          {workflow.total_jobs ?? 0} jobs
-                        </span>
+                      <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+                        <span>{workflow.total_jobs ?? 0} jobs</span>
                         <span>Created {formatRelativeTime(workflow.created_at)}</span>
                         {workflow.started_at && (
                           <span>Started {formatRelativeTime(workflow.started_at)}</span>
@@ -244,7 +261,7 @@ function WorkflowsListContent() {
                       </div>
                     </div>
 
-                    <div className="ml-4 flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       {canCancelWorkflow(workflow.status) && (
                         <Button
                           variant="outline"
@@ -252,7 +269,7 @@ function WorkflowsListContent() {
                           onClick={() => handleCancel(workflow)}
                           disabled={cancelMutation.isPending}
                         >
-                          <XCircle className="mr-2 h-4 w-4" />
+                          <XCircle className="h-4 w-4" />
                           Cancel
                         </Button>
                       )}
@@ -263,19 +280,31 @@ function WorkflowsListContent() {
                           onClick={() => handleRetry(workflow)}
                           disabled={retryMutation.isPending}
                         >
-                          <RotateCcw className="mr-2 h-4 w-4" />
+                          <RotateCcw className="h-4 w-4" />
                           Retry
                         </Button>
                       )}
-                      <a href={`/workflows/${workflow.id}`}>
-                        <Button variant="ghost" size="sm">
+                      <Button variant="ghost" size="sm" asChild>
+                        <a href={`/workflows/${workflow.id}`} aria-label={`Open ${workflow.name}`}>
                           <ChevronRight className="h-4 w-4" />
-                        </Button>
-                      </a>
+                        </a>
+                      </Button>
                     </div>
                   </div>
                 </div>
               ))}
+              {(page > 1 || listed?.hasMore) && (
+                <DataTablePagination
+                  currentPage={page}
+                  totalPages={page}
+                  totalItems={workflows.length}
+                  pageSize={WORKFLOWS_PAGE_SIZE}
+                  onPageChange={setPage}
+                  totalExact={false}
+                  hasMore={listed?.hasMore}
+                  itemCount={workflows.length}
+                />
+              )}
             </div>
           )}
         </CardContent>

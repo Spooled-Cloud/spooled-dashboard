@@ -25,6 +25,8 @@ function dashboard(overrides: {
 }) {
   return {
     ...mockDashboard,
+    // The mock's fixed start time: silence is measured with the clock of the server.
+    system: { ...mockDashboard.system, started_at: new Date().toISOString(), uptime_seconds: 0 },
     jobs: { ...quietJobs, ...overrides.jobs },
     queues: overrides.queues ?? [],
     workers: overrides.workers ?? { total: 0, healthy: 0, unhealthy: 0 },
@@ -132,83 +134,159 @@ describe('operations home supplements', () => {
     expect(stat('Scheduled')).toHaveTextContent('0');
   });
 
-  it('counts an offline worker the overview dropped', async () => {
-    const fresh = new Date().toISOString();
-    const stale = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  function withWorkers(rows: Array<ReturnType<typeof worker>>, jobs: Record<string, unknown> = {}) {
+    const healthy = rows.filter((row) => row.status === 'healthy').length;
     server.use(
       http.get(`${API_BASE}/api/v1/dashboard`, () =>
         HttpResponse.json(
           dashboard({
-            jobs: { scheduled: 0 },
-            workers: { total: 4, healthy: 4, unhealthy: 0 },
+            jobs: { scheduled: 0, ...jobs },
+            // What the API sends: everything that is not healthy is `unhealthy`.
+            workers: { total: rows.length, healthy, unhealthy: rows.length - healthy },
           })
         )
       ),
-      http.get(`${API_BASE}/api/v1/workers`, () =>
-        HttpResponse.json([
-          worker('w1', 'healthy', fresh),
-          worker('w2', 'healthy', fresh),
-          worker('w3', 'healthy', fresh),
-          worker('w4', 'healthy', fresh),
-          worker('w5', 'offline', stale),
-        ])
-      )
+      http.get(`${API_BASE}/api/v1/workers`, () => HttpResponse.json(rows))
     );
+  }
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  it('does not call workers that were shut down an incident', async () => {
+    withWorkers([
+      worker('w1', 'healthy', minutesAgo(0)),
+      worker('w2', 'healthy', minutesAgo(0)),
+      ...Array.from({ length: 20 }, (_, i) => worker(`old-${i}`, 'offline', minutesAgo(600))),
+    ]);
+
+    render(<DashboardHomeEnhanced />);
+    expect(await screen.findByText(/All systems normal/)).toBeInTheDocument();
+    expect(stat('Workers healthy')).toHaveTextContent('2 / 2');
+    expect(stat('Workers healthy')).toHaveTextContent('20 offline');
+    expect(screen.queryByText(/unhealthy/)).not.toBeInTheDocument();
+  });
+
+  it('calls a degraded worker an incident', async () => {
+    withWorkers([
+      worker('w1', 'healthy', minutesAgo(0)),
+      worker('w2', 'degraded', minutesAgo(0)),
+      worker('w3', 'offline', minutesAgo(600)),
+    ]);
 
     render(<DashboardHomeEnhanced />);
     expect(await screen.findByText('1 worker unhealthy')).toBeInTheDocument();
-    expect(stat('Workers healthy')).toHaveTextContent('4 / 5');
+    expect(stat('Workers healthy')).toHaveTextContent('1 / 2');
+  });
+
+  it('says so when jobs wait and no worker is left', async () => {
+    withWorkers([worker('w1', 'offline', minutesAgo(30))], { pending: 140 });
+
+    render(<DashboardHomeEnhanced />);
+    expect(
+      await screen.findByText('No worker is online and 140 jobs are pending')
+    ).toBeInTheDocument();
     expect(screen.queryByText(/All systems normal/)).not.toBeInTheDocument();
   });
 
-  it('does not add silent workers twice when the overview already counts them', async () => {
-    const fresh = new Date().toISOString();
-    const stale = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  it('does not say all clear when the workers could not be loaded', async () => {
+    withWorkers([]);
     server.use(
-      http.get(`${API_BASE}/api/v1/dashboard`, () =>
-        HttpResponse.json(
-          dashboard({
-            jobs: { scheduled: 0 },
-            workers: { total: 5, healthy: 4, unhealthy: 1 },
-          })
-        )
-      ),
       http.get(`${API_BASE}/api/v1/workers`, () =>
-        HttpResponse.json([
-          worker('w1', 'healthy', fresh),
-          worker('w2', 'healthy', fresh),
-          worker('w3', 'healthy', fresh),
-          worker('w4', 'healthy', fresh),
-          worker('w5', 'offline', stale),
-        ])
+        HttpResponse.json({ code: 'RATE_LIMIT_EXCEEDED', message: 'slow down' }, { status: 429 })
       )
     );
-
     render(<DashboardHomeEnhanced />);
-    expect(await screen.findByText('1 worker unhealthy')).toBeInTheDocument();
-    expect(stat('Workers healthy')).toHaveTextContent('4 / 5');
-    expect(stat('Workers healthy')).not.toHaveTextContent('4 / 6');
+    expect(await screen.findByText('Could not check the workers')).toBeInTheDocument();
+    expect(screen.queryByText(/All systems normal/)).not.toBeInTheDocument();
   });
 
-  it('keeps calling a fresh draining worker unhealthy', async () => {
-    const fresh = new Date().toISOString();
+  it('reports a database that the API calls unhealthy', async () => {
+    server.use(
+      http.get(`${API_BASE}/api/v1/dashboard`, () => {
+        const data = dashboard({ jobs: { scheduled: 0 } });
+        return HttpResponse.json({
+          ...data,
+          system: { ...data.system, database_status: 'unhealthy' },
+        });
+      })
+    );
+    render(<DashboardHomeEnhanced />);
+    expect(
+      await screen.findByText('Spooled reports its database as unhealthy')
+    ).toBeInTheDocument();
+  });
+
+  describe('with more queues than the overview counts', () => {
+    const configured = (name: string) => ({
+      queue_name: name,
+      max_retries: 3,
+      default_timeout: 300,
+      rate_limit: null,
+      enabled: true,
+    });
+    // 24 queues by name; the API counts the first 20, and `webhooks` holds the backlog.
+    const names = [...Array.from({ length: 23 }, (_, i) => `a${String(i).padStart(2, '0')}`)];
+
+    beforeEach(() => {
+      server.use(
+        http.get(`${API_BASE}/api/v1/dashboard`, () =>
+          HttpResponse.json(
+            dashboard({
+              jobs: { scheduled: 0, pending: 40_020 },
+              queues: names
+                .slice(0, 20)
+                .map((name) => ({ name, pending: 1, processing: 0, paused: false })),
+            })
+          )
+        ),
+        http.get(`${API_BASE}/api/v1/queues`, () =>
+          HttpResponse.json([...names, 'webhooks'].map(configured))
+        )
+      );
+    });
+
+    it('shows the backlog of the others and warns about it', async () => {
+      render(<DashboardHomeEnhanced />);
+      const others = await screen.findByRole('link', { name: 'Other queues' });
+      const row = others.parentElement!.parentElement!;
+      expect(row).toHaveTextContent('40,000 pending');
+      expect(row.nextElementSibling).toHaveTextContent('a00');
+      expect(
+        await screen.findByText('Other queues hold 40,000 of 40,020 pending jobs')
+      ).toBeInTheDocument();
+    });
+
+    it('never shows a zero for a queue it did not count', async () => {
+      server.use(
+        http.get(`${API_BASE}/api/v1/queues`, () =>
+          HttpResponse.json([
+            ...names.map(configured),
+            { ...configured('webhooks'), enabled: false },
+          ])
+        )
+      );
+      render(<DashboardHomeEnhanced />);
+      const link = await screen.findByRole('link', { name: 'webhooks' });
+      const row = link.parentElement!.parentElement!;
+      expect(row).toHaveTextContent('— pending');
+      expect(row).not.toHaveTextContent('0 pending');
+    });
+  });
+
+  it('asks for the newest failures and shows when they failed', async () => {
+    let query = new URLSearchParams();
     server.use(
       http.get(`${API_BASE}/api/v1/dashboard`, () =>
-        HttpResponse.json(
-          dashboard({
-            jobs: { scheduled: 0 },
-            workers: { total: 1, healthy: 0, unhealthy: 1 },
-          })
-        )
+        HttpResponse.json(dashboard({ jobs: { scheduled: 0 } }))
       ),
-      http.get(`${API_BASE}/api/v1/workers`, () =>
-        HttpResponse.json([worker('w1', 'draining', fresh)])
-      )
+      http.get(`${API_BASE}/api/v1/jobs`, ({ request }) => {
+        query = new URL(request.url).searchParams;
+        return HttpResponse.json([]);
+      })
     );
-
     render(<DashboardHomeEnhanced />);
-    expect(await screen.findByText('1 worker unhealthy')).toBeInTheDocument();
-    expect(screen.queryByText(/worker draining/i)).not.toBeInTheDocument();
+    await screen.findByText('No recent failures');
+    expect(query.get('order_by')).toBe('updated_at');
+    expect(query.get('order_dir')).toBe('desc');
   });
 
   it('includes a paused queue that the overview omitted', async () => {
@@ -229,7 +307,8 @@ describe('operations home supplements', () => {
     );
 
     render(<DashboardHomeEnhanced />);
-    expect(await screen.findByText('billing')).toBeInTheDocument();
+    // Once in the live drawing, once in the list of queues.
+    expect(await screen.findAllByText('billing')).toHaveLength(2);
     expect(screen.getByText('Paused')).toBeInTheDocument();
     expect(screen.getByText(/1 queue paused/)).toBeInTheDocument();
     expect(stat('Queues paused')).toHaveTextContent('1 / 1');

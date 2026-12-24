@@ -103,11 +103,23 @@ export function getSubscriptionStatusInfo(status: string | null): {
         color: 'warning',
         description: 'Your subscription setup is incomplete.',
       };
+    case 'incomplete_expired':
+      return {
+        label: 'Expired',
+        color: 'destructive',
+        description: 'Your subscription was never paid and has expired.',
+      };
+    case 'paused':
+      return {
+        label: 'Paused',
+        color: 'warning',
+        description: 'Your subscription is paused.',
+      };
     default:
       return {
         label: 'No Subscription',
         color: 'default',
-        description: 'You are on the free plan.',
+        description: 'There is no subscription.',
       };
   }
 }

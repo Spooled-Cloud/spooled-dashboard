@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -69,7 +71,7 @@ function DeliveryStatusBadge({ status }: { status: InboundWebhookDelivery['statu
     return (
       <Badge
         variant="outline"
-        className="border-amber-500 text-amber-600"
+        className="border-status-warning text-status-warning-foreground"
         title="The idempotency key matched a job that already existed"
       >
         Duplicate
@@ -104,7 +106,14 @@ export function InboundWebhookLog() {
     setPage(1);
   }, [queue]);
 
-  const { data, isLoading, error, refetch, isFetching } = useQuery({
+  const {
+    data,
+    isLoading: isPendingLoad,
+    error,
+    refetch,
+    isFetching,
+    errorUpdateCount,
+  } = useQuery({
     queryKey: queryKeys.inboundWebhooks.list({ status, since, queue, page }),
     queryFn: async () => {
       const offset = (page - 1) * INBOUND_LOG_PAGE_SIZE;
@@ -124,7 +133,20 @@ export function InboundWebhookLog() {
     retry: false,
   });
 
-  if (queueScoped || isUnavailable(error)) return null;
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
+  });
+
+  // Rows age out: a later page that is empty now has nothing to show, and no way back.
+  const emptyLaterPage = page > 1 && data?.rows.length === 0;
+  useEffect(() => {
+    if (emptyLaterPage) setPage((current) => Math.max(1, current - 1));
+  }, [emptyLaterPage]);
+
+  if (queueScoped || isUnavailable(loadError)) return null;
 
   const hasFilters = Boolean(status || since || queue || queueInput);
   const rows = data?.rows ?? [];
@@ -138,8 +160,8 @@ export function InboundWebhookLog() {
 
   return (
     <Card data-testid="inbound-webhook-log" id="incoming-webhook-log">
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
-        <div>
+      <CardHeader className="stack-y-0 flex flex-row flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1 basis-72">
           <CardTitle>Incoming webhook log</CardTitle>
           <CardDescription>
             Requests Spooled accepted on your incoming webhook URL, newest first, with the job each
@@ -152,11 +174,11 @@ export function InboundWebhookLog() {
           Refresh
         </Button>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="stack-y-4">
         <div className="flex flex-wrap gap-3">
           <select
             aria-label="Outcome"
-            className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-10 rounded-md border border-input bg-card px-3 py-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
             value={status}
             onChange={(e) => {
               setStatus(e.target.value as InboundDeliveryStatus | '');
@@ -169,7 +191,7 @@ export function InboundWebhookLog() {
           </select>
           <select
             aria-label="Received"
-            className="h-10 rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-10 rounded-md border border-input bg-card px-3 py-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
             value={since}
             onChange={(e) => {
               setSince(e.target.value);
@@ -196,11 +218,20 @@ export function InboundWebhookLog() {
           )}
         </div>
 
-        <DataTableContainer>
-          {isLoading ? (
+        <RefreshFailed error={refreshError} />
+
+        {/* An empty log is a sentence inside the card, without a frame of its own. */}
+        <DataTableContainer
+          className={
+            !isLoading && !emptyLaterPage && !loadError && rows.length === 0
+              ? 'border-0 shadow-none'
+              : undefined
+          }
+        >
+          {isLoading || emptyLaterPage ? (
             <DataTableLoading rows={4} columns={5} />
-          ) : error ? (
-            <DataTableError error={error} onRetry={() => refetch()} isRetrying={isFetching} />
+          ) : loadError ? (
+            <DataTableError error={loadError} onRetry={() => refetch()} isRetrying={isFetching} />
           ) : rows.length === 0 ? (
             <DataTableEmpty
               title="No incoming webhook requests"

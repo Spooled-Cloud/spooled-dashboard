@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { schedulesAPI } from '@/lib/api/schedules';
 import type { CreateScheduleRequest } from '@/lib/api/schedules';
-import { queuesAPI } from '@/lib/api/queues';
+import { jobTypeError } from '@/lib/api/job-type';
 import { queryKeys } from '@/lib/query-client';
 import {
   Dialog,
@@ -17,17 +17,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Plus, Loader2, AlertCircle, HelpCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { useDialogFocusRestore } from '@/lib/utils/form';
+import { QueueNameField } from '@/components/queues/QueueNameField';
+import { TimeZoneSelect } from './TimeZoneSelect';
 
 interface CreateScheduleDialogProps {
   trigger?: React.ReactNode;
@@ -45,19 +40,6 @@ const COMMON_CRON_PRESETS = [
   { label: 'First day of month at midnight', value: '0 0 1 * *' },
 ];
 
-const TIMEZONES = [
-  'UTC',
-  'America/New_York',
-  'America/Los_Angeles',
-  'America/Chicago',
-  'Europe/London',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Asia/Tokyo',
-  'Asia/Shanghai',
-  'Australia/Sydney',
-];
-
 export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialogProps) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,19 +55,12 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
   const [jobType, setJobType] = useState('');
   const [payload, setPayload] = useState('{\n  \n}');
 
-  const { data: queues } = useQuery({
-    queryKey: queryKeys.queues.list(),
-    queryFn: () => queuesAPI.list(),
-    enabled: open,
-  });
-
   const createMutation = useMutation({
     mutationFn: (data: CreateScheduleRequest) => schedulesAPI.create(data),
     onSuccess: (schedule) => {
       toast.success('Schedule created', { description: schedule.name });
       queryClient.invalidateQueries({ queryKey: queryKeys.schedules.all });
-      setOpen(false);
-      resetForm();
+      handleOpenChange(false);
       onSuccess?.(schedule.id);
     },
     onError: (err) => {
@@ -105,6 +80,11 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
     setFieldErrors({});
   };
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) resetForm();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -113,6 +93,14 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
     const trimmedName = name.trim();
     const trimmedCron = cronExpression.trim();
     const trimmedJobType = jobType.trim();
+    const trimmedQueue = queue.trim();
+    let parsedPayload: unknown;
+    let payloadIsJson = true;
+    try {
+      parsedPayload = JSON.parse(payload);
+    } catch {
+      payloadIsJson = false;
+    }
 
     if (!trimmedName) {
       nextFieldErrors.name = 'Schedule name is required';
@@ -120,11 +108,12 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
     if (!trimmedCron) {
       nextFieldErrors.cronExpression = 'Cron expression is required';
     }
-    if (!queue) {
+    if (!trimmedQueue) {
       nextFieldErrors.queue = 'Queue is required';
     }
-    if (!trimmedJobType) {
-      nextFieldErrors.jobType = 'Job type is required';
+    const typeError = payloadIsJson ? jobTypeError(parsedPayload, trimmedJobType) : null;
+    if (typeError) {
+      nextFieldErrors.jobType = typeError;
     }
 
     if (Object.keys(nextFieldErrors).length > 0) {
@@ -143,10 +132,7 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
 
     setFieldErrors({});
 
-    let parsedPayload: unknown;
-    try {
-      parsedPayload = JSON.parse(payload);
-    } catch {
+    if (!payloadIsJson) {
       setError('Invalid JSON payload');
       document.getElementById('payload')?.focus();
       return;
@@ -157,10 +143,9 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
       description: description.trim() || undefined,
       cron_expression: trimmedCron,
       timezone,
-      queue_name: queue,
-      job_type: trimmedJobType,
+      queue_name: trimmedQueue,
+      job_type: trimmedJobType || undefined,
       payload: parsedPayload,
-      enabled: true,
     };
 
     createMutation.mutate(request);
@@ -175,18 +160,9 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
   );
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (!nextOpen) resetForm();
-      }}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>{wrapTrigger(trigger ?? defaultTrigger)}</DialogTrigger>
-      <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-[600px]"
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
+      <DialogContent className="sm:max-w-[600px]" onCloseAutoFocus={onCloseAutoFocus}>
         <form onSubmit={handleSubmit} noValidate>
           <DialogHeader>
             <DialogTitle>Create New Schedule</DialogTitle>
@@ -293,39 +269,22 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
                 Cron times are evaluated in this timezone. UTC is recommended unless the schedule
                 should follow a specific region&apos;s local clock.
               </p>
-              <Select value={timezone} onValueChange={setTimezone} disabled={isBusy}>
-                <SelectTrigger id="timezone" aria-describedby="timezone-help">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TIMEZONES.map((tz) => (
-                    <SelectItem key={tz} value={tz}>
-                      {tz}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <TimeZoneSelect value={timezone} onChange={setTimezone} disabled={isBusy} />
             </div>
 
             <div className="grid gap-2">
               <Label htmlFor="queue">Queue *</Label>
-              <Select value={queue} onValueChange={setQueue} disabled={isBusy}>
-                <SelectTrigger
-                  id="queue"
-                  aria-invalid={Boolean(fieldErrors.queue)}
-                  aria-describedby={fieldErrors.queue ? 'queue-error' : undefined}
-                >
-                  <SelectValue placeholder="Select a queue" />
-                </SelectTrigger>
-                <SelectContent>
-                  {queues?.map((q) => (
-                    <SelectItem key={q.name} value={q.name}>
-                      {q.name}
-                      {q.paused && ' (paused)'}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <QueueNameField
+                id="queue"
+                value={queue}
+                onChange={setQueue}
+                aria-invalid={Boolean(fieldErrors.queue)}
+                aria-describedby={fieldErrors.queue ? 'queue-error queue-help' : 'queue-help'}
+                disabled={isBusy}
+              />
+              <p id="queue-help" className="text-xs text-muted-foreground">
+                Pick an existing queue or type a new name; the queue is created on first use.
+              </p>
               {fieldErrors.queue && (
                 <p id="queue-error" className="text-sm text-destructive" role="alert">
                   {fieldErrors.queue}
@@ -368,7 +327,7 @@ export function CreateScheduleDialog({ trigger, onSuccess }: CreateScheduleDialo
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={isBusy}
             >
               Cancel

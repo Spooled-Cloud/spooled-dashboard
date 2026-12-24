@@ -20,6 +20,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Plus, Loader2, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { CreateQueueRequest } from '@/lib/types';
+import {
+  MAX_RETRIES_MAX,
+  MAX_RETRIES_MIN,
+  parseMaxRetries,
+} from '@/components/jobs/job-form-utils';
 import { APIError } from '@/lib/api/client';
 
 /** Mirrors the backend queue-name rule (models/queue_config.rs). */
@@ -33,12 +38,22 @@ class QueueExistsError extends Error {
 }
 
 interface CreateQueueDialogProps {
+  /** null: no button of its own, for a page that opens it. */
   trigger?: React.ReactNode;
   onSuccess?: (queueName: string) => void;
+  /** Set both to open the dialog from somewhere else on the page as well. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps) {
-  const [open, setOpen] = useState(false);
+export function CreateQueueDialog({
+  trigger,
+  onSuccess,
+  open: controlledOpen,
+  onOpenChange,
+}: CreateQueueDialogProps) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
   const [error, setError] = useState<string | null>(null);
   // Set when the typed name already has a configuration: creating would overwrite it.
   const [existingQueue, setExistingQueue] = useState<string | null>(null);
@@ -65,8 +80,7 @@ export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps
     onSuccess: (queue) => {
       toast.success('Queue created', { description: queue.name });
       queryClient.invalidateQueries({ queryKey: queryKeys.queues.list() });
-      setOpen(false);
-      resetForm();
+      handleOpenChange(false);
       onSuccess?.(queue.name);
     },
     onError: (err) => {
@@ -92,6 +106,12 @@ export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps
     setJobTimeoutMs('300000');
     setError(null);
     setExistingQueue(null);
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOwnOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+    if (!nextOpen) resetForm();
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -127,7 +147,7 @@ export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps
     const request: CreateQueueRequest = {
       name: name.trim(),
       description: description.trim() || undefined,
-      max_retries: Number.isNaN(parseInt(maxRetries)) ? 3 : parseInt(maxRetries),
+      max_retries: parseMaxRetries(maxRetries) ?? 3,
       job_timeout_ms: jobTimeout,
     };
 
@@ -135,21 +155,17 @@ export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) resetForm();
-      }}
-    >
-      <DialogTrigger asChild>
-        {trigger || (
-          <Button size="sm">
-            <Plus className="mr-2 h-4 w-4" />
-            Create Queue
-          </Button>
-        )}
-      </DialogTrigger>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      {trigger !== null && (
+        <DialogTrigger asChild>
+          {trigger || (
+            <Button size="sm">
+              <Plus className="mr-2 h-4 w-4" />
+              Create Queue
+            </Button>
+          )}
+        </DialogTrigger>
+      )}
       <DialogContent className="sm:max-w-[500px]">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
@@ -211,8 +227,8 @@ export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps
                 <Input
                   id="maxRetries"
                   type="number"
-                  min="0"
-                  max="10"
+                  min={MAX_RETRIES_MIN}
+                  max={MAX_RETRIES_MAX}
                   value={maxRetries}
                   onChange={(e) => setMaxRetries(e.target.value)}
                 />
@@ -235,7 +251,7 @@ export function CreateQueueDialog({ trigger, onSuccess }: CreateQueueDialogProps
             <Button
               type="button"
               variant="outline"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={createMutation.isPending}
             >
               Cancel

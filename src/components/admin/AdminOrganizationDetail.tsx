@@ -35,7 +35,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
-  Building2,
   ArrowLeft,
   Shield,
   AlertTriangle,
@@ -60,11 +59,17 @@ import {
   isAdminAuthenticated,
   type AdminOrganizationDetail as OrgDetail,
   type CreateApiKeyResponse,
+  type PlanLimits,
 } from '@/lib/api/admin';
 import { formatRelativeTime } from '@/lib/utils/format';
-import { copyText } from '@/lib/utils/clipboard';
+import { apiKeyNameError } from '@/lib/api/api-keys';
+import { useOneTimeSecret } from '@/lib/hooks/useOneTimeSecret';
+import { OneTimeSecretFooter } from '@/components/ui/one-time-secret-footer';
+import { DangerConfirmDialog } from '@/components/ui/danger-confirm-dialog';
 import {
+  invalidLimitKeys,
   mergeCustomLimits,
+  type CustomLimits,
   limitToFormValue,
   UNLIMITED,
   UNLIMITED_CAPABLE_KEYS,
@@ -103,8 +108,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
   const [newApiKeyName, setNewApiKeyName] = useState('');
   const [creatingApiKey, setCreatingApiKey] = useState(false);
   const [createdApiKey, setCreatedApiKey] = useState<CreateApiKeyResponse | null>(null);
-  const [apiKeyCopied, setApiKeyCopied] = useState(false);
-  const [apiKeyCopyFailed, setApiKeyCopyFailed] = useState(false);
+  const [apiKeyError, setApiKeyError] = useState('');
 
   // Usage reset state
   const [isResettingUsage, setIsResettingUsage] = useState(false);
@@ -116,51 +120,89 @@ export function AdminOrganizationDetail({ orgId }: Props) {
   const [initialLimits, setInitialLimits] = useState<Record<string, string>>({});
   const [savingLimits, setSavingLimits] = useState(false);
   const [limitsSuccess, setLimitsSuccess] = useState(false);
+  const [limitsError, setLimitsError] = useState('');
+  const [planDefaults, setPlanDefaults] = useState<PlanLimits[]>([]);
 
   // Stripe linking state (admin-only)
   const [stripeLinkOpen, setStripeLinkOpen] = useState(false);
   const [stripeCustomerId, setStripeCustomerId] = useState('');
   const [stripeSubscriptionId, setStripeSubscriptionId] = useState('');
   const [savingStripeLink, setSavingStripeLink] = useState(false);
-  const [stripeLinkSuccess, setStripeLinkSuccess] = useState(false);
+  const [stripeError, setStripeError] = useState('');
+  const [stripeResult, setStripeResult] = useState('');
 
-  const loadOrganization = useCallback(async () => {
+  // Deleting for good
+  const [hardDeleteOpen, setHardDeleteOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const loadOrganization = useCallback(async (): Promise<OrgDetail | null> => {
+    setError('');
     try {
       const data = await adminAPI.getOrganization(orgId);
       setOrg(data);
       setSelectedPlan(data.plan_tier);
       setStripeCustomerId(data.stripe_customer_id ?? '');
       setStripeSubscriptionId(data.stripe_subscription_id ?? '');
+      return data;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load organization');
+      return null;
     } finally {
       setIsLoading(false);
     }
   }, [orgId]);
 
-  const handleSaveStripeLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!org) return;
+  const handleStripeOpenChange = (open: boolean) => {
+    if (savingStripeLink) return;
+    setStripeLinkOpen(open);
+    setStripeError('');
+    setStripeCustomerId(org?.stripe_customer_id ?? '');
+    setStripeSubscriptionId(org?.stripe_subscription_id ?? '');
+  };
 
+  const updateStripeLink = async (link: {
+    stripe_customer_id: string | null;
+    stripe_subscription_id?: string | null;
+  }) => {
     setSavingStripeLink(true);
-    setStripeLinkSuccess(false);
-    setError('');
+    setStripeError('');
+    setStripeResult('');
     try {
-      await adminAPI.updateOrganization(orgId, {
-        stripe_customer_id: stripeCustomerId.trim() ? stripeCustomerId.trim() : null,
-        stripe_subscription_id: stripeSubscriptionId.trim() ? stripeSubscriptionId.trim() : null,
-      });
+      await adminAPI.updateOrganization(orgId, link);
+      setStripeLinkOpen(false);
       // Reload full org detail (usage, limits, billing fields). Merging the pre-save `org` over
       // it put the stale values back.
-      await loadOrganization();
-      setStripeLinkSuccess(true);
-      setTimeout(() => setStripeLinkSuccess(false), 3000);
-      setTimeout(() => setStripeLinkOpen(false), 400);
+      const saved = await loadOrganization();
+      if (!saved) return;
+      // The server reads the subscription from Stripe, and only logs it when that fails.
+      setStripeResult(
+        !link.stripe_customer_id
+          ? 'Stripe customer unlinked.'
+          : !link.stripe_subscription_id
+            ? 'Stripe customer linked.'
+            : saved.stripe_subscription_status
+              ? `Stripe link saved. Subscription status: ${saved.stripe_subscription_status}.`
+              : 'Stripe link saved, but there is no subscription status: the server could not read the subscription from Stripe. Check the id and the server log.'
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to link Stripe customer');
+      setStripeError(err instanceof Error ? err.message : 'Failed to update the Stripe link');
     } finally {
       setSavingStripeLink(false);
     }
+  };
+
+  const handleSaveStripeLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const customer = stripeCustomerId.trim();
+    const subscription = stripeSubscriptionId.trim();
+    if (!customer || (org?.stripe_subscription_id && !subscription)) {
+      setStripeError('An empty field changes nothing. To remove the link, use Unlink.');
+      return;
+    }
+    await updateStripeLink({
+      stripe_customer_id: customer,
+      stripe_subscription_id: subscription || undefined,
+    });
   };
 
   useEffect(() => {
@@ -176,6 +218,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
     setIsSaving(true);
     setSaveSuccess(false);
+    setError('');
     try {
       await adminAPI.updateOrganization(orgId, { plan_tier: selectedPlan });
       // The plan decides the limits and usage meters: reload them instead of patching the tier.
@@ -190,52 +233,47 @@ export function AdminOrganizationDetail({ orgId }: Props) {
   };
 
   const handleDelete = async (hardDelete: boolean) => {
+    setIsDeleting(true);
+    setError('');
     try {
       await adminAPI.deleteOrganization(orgId, hardDelete);
       window.location.href = '/admin/organizations';
     } catch (err) {
+      // Close the dialog so that the reason is readable on the page.
+      setHardDeleteOpen(false);
       setError(err instanceof Error ? err.message : 'Failed to delete organization');
+      setIsDeleting(false);
     }
   };
+
+  const handleApiKeyOpenChange = (open: boolean) => {
+    // The key is made whatever happens to the dialog: stay open to show it.
+    if (!open && creatingApiKey) return;
+    setApiKeyDialogOpen(open);
+    setNewApiKeyName('');
+    setCreatedApiKey(null);
+    setApiKeyError('');
+  };
+  const secret = useOneTimeSecret(createdApiKey?.key, () => handleApiKeyOpenChange(false));
 
   const handleCreateApiKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newApiKeyName.trim()) return;
+    const name = newApiKeyName.trim();
+    const nameError = apiKeyNameError(name);
+    setApiKeyError(nameError ?? '');
+    if (nameError) return;
 
     setCreatingApiKey(true);
-    setError('');
     try {
-      const key = await adminAPI.createApiKey(orgId, { name: newApiKeyName.trim() });
+      const key = await adminAPI.createApiKey(orgId, { name });
       setCreatedApiKey(key);
       // Reload org to update API key count
-      loadOrganization();
+      void loadOrganization();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create API key');
+      setApiKeyError(err instanceof Error ? err.message : 'Failed to create API key');
     } finally {
       setCreatingApiKey(false);
     }
-  };
-
-  const handleCopyApiKey = async () => {
-    if (createdApiKey?.key) {
-      if (await copyText(createdApiKey.key)) {
-        setApiKeyCopyFailed(false);
-        setApiKeyCopied(true);
-        setTimeout(() => setApiKeyCopied(false), 2000);
-      } else {
-        // Clipboard blocked: the key is shown once, so point at the selectable text
-        setApiKeyCopied(false);
-        setApiKeyCopyFailed(true);
-      }
-    }
-  };
-
-  const handleCloseApiKeyDialog = () => {
-    setApiKeyDialogOpen(false);
-    setNewApiKeyName('');
-    setCreatedApiKey(null);
-    setApiKeyCopied(false);
-    setApiKeyCopyFailed(false);
   };
 
   const handleResetUsage = async () => {
@@ -264,52 +302,48 @@ export function AdminOrganizationDetail({ orgId }: Props) {
     }
     setEditingLimits(limits);
     setInitialLimits(limits);
+    setLimitsError('');
     setCustomLimitsOpen(true);
+    if (planDefaults.length === 0) {
+      // For the placeholders only: the organization's own limits have its overrides in them.
+      adminAPI.getPlans().then(setPlanDefaults, () => {});
+    }
+  };
+
+  const saveLimits = async (limits: CustomLimits | null) => {
+    setSavingLimits(true);
+    setLimitsError('');
+    try {
+      await adminAPI.updateOrganization(orgId, { custom_limits: limits });
+      setLimitsSuccess(true);
+      setTimeout(() => setLimitsSuccess(false), 3000);
+      setCustomLimitsOpen(false);
+      void loadOrganization();
+    } catch (err) {
+      setLimitsError(err instanceof Error ? err.message : 'Failed to update custom limits');
+    } finally {
+      setSavingLimits(false);
+    }
   };
 
   const handleSaveCustomLimits = async () => {
     if (!org) return;
-
-    setSavingLimits(true);
-    setError('');
-    try {
-      // Start from the org's existing overrides and change only the keys that were edited,
-      // so keys the form does not show (or explicit nulls) are not dropped on save.
-      const limitsToSave = mergeCustomLimits(org.custom_limits, initialLimits, editingLimits);
-
-      await adminAPI.updateOrganization(orgId, { custom_limits: limitsToSave });
-      setLimitsSuccess(true);
-      setTimeout(() => setLimitsSuccess(false), 3000);
-      setCustomLimitsOpen(false);
-      loadOrganization();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update custom limits');
-    } finally {
-      setSavingLimits(false);
+    const invalid = invalidLimitKeys(initialLimits, editingLimits);
+    if (invalid.length > 0) {
+      const labels = CUSTOM_LIMIT_FIELDS.filter(({ key }) => invalid.includes(key)).map(
+        ({ label }) => label
+      );
+      setLimitsError(`Only whole numbers from 0 up are possible: ${labels.join(', ')}.`);
+      return;
     }
-  };
-
-  const handleResetToDefaults = async () => {
-    if (!org) return;
-
-    setSavingLimits(true);
-    setError('');
-    try {
-      await adminAPI.updateOrganization(orgId, { custom_limits: null });
-      setLimitsSuccess(true);
-      setTimeout(() => setLimitsSuccess(false), 3000);
-      setCustomLimitsOpen(false);
-      loadOrganization();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reset limits');
-    } finally {
-      setSavingLimits(false);
-    }
+    // Start from the org's existing overrides and change only the keys that were edited,
+    // so keys the form does not show (or explicit nulls) are not dropped on save.
+    await saveLimits(mergeCustomLimits(org.custom_limits, initialLimits, editingLimits));
   };
 
   if (isLoading) {
     return (
-      <div className="space-y-6 p-6">
+      <div className="stack-y-6 p-6">
         <Skeleton className="h-10 w-64" />
         <div className="grid gap-4 md:grid-cols-2">
           <Skeleton className="h-64" />
@@ -338,28 +372,35 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
   if (!org) return null;
 
+  const isDeleted = org.plan_tier === 'deleted';
+  const defaults = planDefaults.find((plan) => plan.tier === org.plan_tier);
   const usage = org.usage_info.usage;
+  const stillRunning = [
+    [usage.active_jobs.current, 'active jobs'],
+    [usage.workers.current, 'workers'],
+    [usage.schedules.current, 'schedules'],
+  ]
+    .filter(([count]) => Number(count) > 0)
+    .map(([count, what]) => `${count} ${what}`)
+    .join(', ');
   const warnings = org.usage_info.warnings;
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="stack-y-6 p-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-4">
           <Button variant="ghost" size="icon" asChild>
-            <a href="/admin/organizations">
+            <a href="/admin/organizations" aria-label="Back to organizations">
               <ArrowLeft className="h-4 w-4" />
             </a>
           </Button>
           <div>
-            <h1 className="flex items-center gap-2 text-3xl font-bold tracking-tight">
-              <Building2 className="h-8 w-8" />
-              {org.name}
-            </h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{org.name}</h1>
             <p className="text-muted-foreground">{org.slug}</p>
           </div>
         </div>
-        <Badge variant="outline" className="border-amber-500 text-amber-600">
+        <Badge variant="outline" className="border-status-warning text-status-warning-foreground">
           <Shield className="mr-1 h-3 w-3" />
           Admin View
         </Badge>
@@ -386,6 +427,13 @@ export function AdminOrganizationDetail({ orgId }: Props) {
         </Alert>
       )}
 
+      {stripeResult && (
+        <Alert>
+          <CreditCard className="h-4 w-4" />
+          <AlertDescription>{stripeResult}</AlertDescription>
+        </Alert>
+      )}
+
       {usageResetSuccess && (
         <Alert className="border-green-500 bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200">
           <CheckCircle className="h-4 w-4" />
@@ -395,7 +443,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
       {/* Warnings */}
       {warnings.length > 0 && (
-        <div className="space-y-2">
+        <div className="stack-y-2">
           {warnings.map((warning, i) => (
             <Alert
               key={i}
@@ -415,11 +463,11 @@ export function AdminOrganizationDetail({ orgId }: Props) {
           <CardHeader>
             <CardTitle>Organization Details</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
+          <CardContent className="stack-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <Label className="text-muted-foreground">ID</Label>
-                <p className="font-mono text-sm">{org.id}</p>
+                <p className="font-mono text-sm break-all">{org.id}</p>
               </div>
               <div>
                 <Label className="text-muted-foreground">Slug</Label>
@@ -427,7 +475,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
               </div>
               <div>
                 <Label className="text-muted-foreground">Billing Email</Label>
-                <p className="text-sm">{org.billing_email || 'Not set'}</p>
+                <p className="text-sm break-all">{org.billing_email || 'Not set'}</p>
               </div>
               <div>
                 <Label className="text-muted-foreground">Created</Label>
@@ -442,22 +490,26 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                   <span className="text-sm text-muted-foreground">API Keys:</span>
                   <span className="font-semibold">{org.api_keys_count}</span>
                 </div>
-                <Dialog open={apiKeyDialogOpen} onOpenChange={setApiKeyDialogOpen}>
+                <Dialog
+                  open={apiKeyDialogOpen}
+                  onOpenChange={(o) => (o ? handleApiKeyOpenChange(true) : secret.requestClose())}
+                >
                   <DialogTrigger asChild>
                     <Button variant="outline" size="sm">
                       <Plus className="mr-1 h-3 w-3" />
                       Create Key
                     </Button>
                   </DialogTrigger>
-                  <DialogContent>
+                  <DialogContent onCopy={createdApiKey ? secret.noteCopied : undefined}>
                     {!createdApiKey ? (
                       <>
                         <DialogHeader>
                           <DialogTitle>Create API Key</DialogTitle>
                           <DialogDescription>Create a new API key for {org.name}</DialogDescription>
                         </DialogHeader>
-                        <form onSubmit={handleCreateApiKey} className="space-y-4">
-                          <div className="space-y-2">
+                        <form onSubmit={handleCreateApiKey} className="stack-y-4">
+                          <DialogError message={apiKeyError} />
+                          <div className="stack-y-2">
                             <Label htmlFor="key_name">Key Name</Label>
                             <Input
                               id="key_name"
@@ -472,15 +524,16 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                             <Button
                               type="button"
                               variant="outline"
-                              onClick={handleCloseApiKeyDialog}
+                              onClick={() => handleApiKeyOpenChange(false)}
+                              disabled={creatingApiKey}
                             >
                               Cancel
                             </Button>
                             <Button type="submit" disabled={creatingApiKey}>
                               {creatingApiKey ? (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                <Loader2 className="h-4 w-4 animate-spin" />
                               ) : (
-                                <Key className="mr-2 h-4 w-4" />
+                                <Key className="h-4 w-4" />
                               )}
                               Create Key
                             </Button>
@@ -490,7 +543,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                     ) : (
                       <>
                         <DialogHeader>
-                          <DialogTitle className="flex items-center gap-2 text-green-600">
+                          <DialogTitle className="flex items-center gap-2 text-status-completed-foreground">
                             <Check className="h-5 w-5" />
                             API Key Created
                           </DialogTitle>
@@ -498,7 +551,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                             Copy this key now - it won't be shown again!
                           </DialogDescription>
                         </DialogHeader>
-                        <div className="space-y-4">
+                        <div className="stack-y-4">
                           <Alert className="border-amber-500 bg-amber-50 dark:bg-amber-950/20">
                             <AlertTriangle className="h-4 w-4 text-amber-600" />
                             <AlertDescription className="text-amber-700 dark:text-amber-400">
@@ -506,32 +559,24 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                             </AlertDescription>
                           </Alert>
                           <div className="flex items-center gap-2">
-                            <code className="flex-1 break-all rounded bg-muted px-3 py-2 font-mono text-xs">
+                            <code className="flex-1 rounded bg-muted px-3 py-2 font-mono text-xs break-all">
                               {createdApiKey.key}
                             </code>
                             <Button
                               variant="outline"
                               size="icon"
-                              onClick={handleCopyApiKey}
+                              onClick={secret.copy}
                               aria-label="Copy API key"
                             >
-                              {apiKeyCopied ? (
+                              {secret.copied ? (
                                 <Check className="h-4 w-4 text-green-600" />
                               ) : (
                                 <Copy className="h-4 w-4" />
                               )}
                             </Button>
                           </div>
-                          {apiKeyCopyFailed && (
-                            <p role="alert" className="text-xs text-destructive">
-                              Could not copy automatically. Select the key above and copy it
-                              manually.
-                            </p>
-                          )}
                         </div>
-                        <DialogFooter>
-                          <Button onClick={handleCloseApiKeyDialog}>Done</Button>
-                        </DialogFooter>
+                        <OneTimeSecretFooter secret={secret} />
                       </>
                     )}
                   </DialogContent>
@@ -552,7 +597,17 @@ export function AdminOrganizationDetail({ orgId }: Props) {
             <CardTitle>Plan Management</CardTitle>
             <CardDescription>Change the organization's plan tier</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="stack-y-4">
+            {isDeleted && (
+              <Alert className="border-amber-500">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>
+                  This organization is deleted. Choosing a plan restores it, but its API keys,
+                  schedules, webhooks and incoming webhook token stay switched off: create a new
+                  key, then switch the others on again.
+                </AlertDescription>
+              </Alert>
+            )}
             <div>
               <Label>Current Plan</Label>
               <div className="mt-1 flex items-center gap-2">
@@ -573,10 +628,10 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
             <div>
               <Label>Change Plan</Label>
-              <div className="mt-1 flex gap-2">
+              <div className="mt-1 flex flex-wrap gap-2">
                 <Select value={selectedPlan} onValueChange={setSelectedPlan}>
-                  <SelectTrigger className="w-48">
-                    <SelectValue />
+                  <SelectTrigger className="w-48" aria-label="Change plan">
+                    <SelectValue placeholder="Choose a plan" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="free">Free</SelectItem>
@@ -590,11 +645,11 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                   disabled={isSaving || selectedPlan === org.plan_tier}
                 >
                   {isSaving ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
-                    <Save className="mr-2 h-4 w-4" />
+                    <Save className="h-4 w-4" />
                   )}
-                  Save
+                  {isDeleted ? 'Restore' : 'Save'}
                 </Button>
               </div>
             </div>
@@ -603,21 +658,18 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
         {/* Stripe Billing Link */}
         <Card>
-          <CardHeader className="flex flex-row items-start justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <CreditCard className="h-5 w-5" />
-                Stripe Billing
-              </CardTitle>
+          <CardHeader className="stack-y-0 flex flex-row flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 basis-56">
+              <CardTitle>Stripe Billing</CardTitle>
               <CardDescription>
                 Link an existing Stripe customer/subscription to this organization (useful after DB
                 resets).
               </CardDescription>
             </div>
-            <Dialog open={stripeLinkOpen} onOpenChange={setStripeLinkOpen}>
+            <Dialog open={stripeLinkOpen} onOpenChange={handleStripeOpenChange}>
               <DialogTrigger asChild>
                 <Button variant="outline" size="sm">
-                  <Link2 className="mr-2 h-4 w-4" />
+                  <Link2 className="h-4 w-4" />
                   Link Stripe
                 </Button>
               </DialogTrigger>
@@ -629,8 +681,9 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                     backend will attempt to reconcile plan tier and status from Stripe immediately.
                   </DialogDescription>
                 </DialogHeader>
-                <form onSubmit={handleSaveStripeLink} className="space-y-4 py-2">
-                  <div className="space-y-2">
+                <form onSubmit={handleSaveStripeLink} className="stack-y-4 py-2">
+                  <DialogError message={stripeError} />
+                  <div className="stack-y-2">
                     <Label htmlFor="stripe_customer_id">Stripe Customer ID</Label>
                     <Input
                       id="stripe_customer_id"
@@ -639,7 +692,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                       onChange={(e) => setStripeCustomerId(e.target.value)}
                     />
                   </div>
-                  <div className="space-y-2">
+                  <div className="stack-y-2">
                     <Label htmlFor="stripe_subscription_id">
                       Stripe Subscription ID (optional)
                     </Label>
@@ -650,39 +703,70 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                       onChange={(e) => setStripeSubscriptionId(e.target.value)}
                     />
                   </div>
-                  <DialogFooter>
+                  <DialogFooter className="gap-2 sm:space-x-0">
+                    {org.stripe_customer_id && (
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="border-destructive text-destructive sm:mr-auto"
+                            disabled={savingStripeLink}
+                          >
+                            Unlink
+                          </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>Unlink the Stripe customer?</AlertDialogTitle>
+                            <AlertDialogDescription>
+                              The organization keeps its plan and loses its billing portal. Nothing
+                              is canceled at Stripe: a running subscription is still charged.
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <AlertDialogAction
+                              onClick={() =>
+                                updateStripeLink({
+                                  stripe_customer_id: null,
+                                  stripe_subscription_id: null,
+                                })
+                              }
+                              className="bg-destructive text-destructive-foreground"
+                            >
+                              Unlink customer
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    )}
                     <Button type="submit" disabled={savingStripeLink}>
                       {savingStripeLink ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <Save className="mr-2 h-4 w-4" />
+                        <Save className="h-4 w-4" />
                       )}
                       Save
                     </Button>
-                    {stripeLinkSuccess && (
-                      <span className="flex items-center gap-2 text-sm text-green-600">
-                        <CheckCircle className="h-4 w-4" />
-                        Linked
-                      </span>
-                    )}
                   </DialogFooter>
                 </form>
               </DialogContent>
             </Dialog>
           </CardHeader>
-          <CardContent className="space-y-3 text-sm">
+          <CardContent className="stack-y-3 text-sm">
             <div className="grid gap-2">
               <div className="flex items-center justify-between gap-4">
                 <span className="text-muted-foreground">stripe_customer_id</span>
-                <code className="text-xs">{org.stripe_customer_id ?? '—'}</code>
+                <code className="text-xs break-all">{org.stripe_customer_id ?? '—'}</code>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-muted-foreground">stripe_subscription_id</span>
-                <code className="text-xs">{org.stripe_subscription_id ?? '—'}</code>
+                <code className="text-xs break-all">{org.stripe_subscription_id ?? '—'}</code>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-muted-foreground">subscription_status</span>
-                <code className="text-xs">{org.stripe_subscription_status ?? '—'}</code>
+                <code className="text-xs break-all">{org.stripe_subscription_status ?? '—'}</code>
               </div>
             </div>
             <Alert>
@@ -697,12 +781,9 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
       {/* Custom Limits */}
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Settings2 className="h-5 w-5" />
-              Custom Limits
-            </CardTitle>
+        <CardHeader className="stack-y-0 flex flex-row flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1 basis-56">
+            <CardTitle>Custom Limits</CardTitle>
             <CardDescription>
               Override plan defaults for this organization. Empty values use plan defaults.
             </CardDescription>
@@ -710,7 +791,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
           <Dialog open={customLimitsOpen} onOpenChange={setCustomLimitsOpen}>
             <DialogTrigger asChild>
               <Button variant="outline" size="sm" onClick={handleOpenCustomLimits}>
-                <Settings2 className="mr-2 h-4 w-4" />
+                <Settings2 className="h-4 w-4" />
                 Edit Limits
               </Button>
             </DialogTrigger>
@@ -722,20 +803,22 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                   to 0 to disable a feature, or tick Unlimited to remove a resource cap.
                 </DialogDescription>
               </DialogHeader>
-              <div className="grid grid-cols-2 gap-4 py-4">
+              <DialogError message={limitsError} />
+              <div className="grid grid-cols-1 gap-4 py-4 sm:grid-cols-2">
                 {CUSTOM_LIMIT_FIELDS.map(({ key, label }) => {
                   const canBeUnlimited = UNLIMITED_CAPABLE_KEYS.includes(key);
                   const isUnlimited = editingLimits[key] === UNLIMITED;
-                  const planDefault = (
-                    org.usage_info.limits as unknown as Record<string, number | null>
-                  )[key];
+                  const planDefault = defaults
+                    ? String(defaults[key] ?? 'Unlimited')
+                    : 'Plan default';
                   return (
-                    <div key={key} className="space-y-2">
+                    <div key={key} className="stack-y-2">
                       <Label htmlFor={key}>{label}</Label>
                       <Input
                         id={key}
-                        type="number"
-                        placeholder={isUnlimited ? 'Unlimited' : String(planDefault ?? 'Unlimited')}
+                        // Not type="number": that hides what was typed when it is no number.
+                        inputMode="numeric"
+                        placeholder={isUnlimited ? 'Unlimited' : planDefault}
                         disabled={isUnlimited}
                         value={isUnlimited ? '' : (editingLimits[key] ?? '')}
                         onChange={(e) =>
@@ -746,6 +829,7 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                         <label className="flex items-center gap-2 text-xs text-muted-foreground">
                           <input
                             type="checkbox"
+                            aria-label={`${label}: unlimited`}
                             checked={isUnlimited}
                             onChange={(e) =>
                               setEditingLimits({
@@ -765,11 +849,11 @@ export function AdminOrganizationDetail({ orgId }: Props) {
               <DialogFooter className="flex-col gap-2 sm:flex-row">
                 <Button
                   variant="outline"
-                  onClick={handleResetToDefaults}
+                  onClick={() => saveLimits(null)}
                   disabled={savingLimits}
                   className="w-full sm:w-auto"
                 >
-                  <X className="mr-2 h-4 w-4" />
+                  <X className="h-4 w-4" />
                   Reset to Defaults
                 </Button>
                 <div className="flex flex-1 justify-end gap-2">
@@ -782,9 +866,9 @@ export function AdminOrganizationDetail({ orgId }: Props) {
                   </Button>
                   <Button onClick={handleSaveCustomLimits} disabled={savingLimits}>
                     {savingLimits ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
-                      <Save className="mr-2 h-4 w-4" />
+                      <Save className="h-4 w-4" />
                     )}
                     Save Limits
                   </Button>
@@ -795,9 +879,9 @@ export function AdminOrganizationDetail({ orgId }: Props) {
         </CardHeader>
         <CardContent>
           {org.custom_limits && Object.keys(org.custom_limits).length > 0 ? (
-            <div className="bg-muted/50 rounded-lg border p-4">
+            <div className="rounded-lg border p-4">
               <h4 className="mb-3 text-sm font-medium">Active Custom Overrides:</h4>
-              <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                 {Object.entries(org.custom_limits).map(([key, value]) => (
                   <div
                     key={key}
@@ -828,8 +912,8 @@ export function AdminOrganizationDetail({ orgId }: Props) {
 
       {/* Usage */}
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between">
-          <div>
+        <CardHeader className="stack-y-0 flex flex-row flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1 basis-56">
             <CardTitle>Resource Usage</CardTitle>
             <CardDescription>
               Current usage against {org.usage_info.plan_display_name} plan limits
@@ -839,9 +923,9 @@ export function AdminOrganizationDetail({ orgId }: Props) {
             <AlertDialogTrigger asChild>
               <Button variant="outline" size="sm" disabled={isResettingUsage}>
                 {isResettingUsage ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <RotateCcw className="mr-2 h-4 w-4" />
+                  <RotateCcw className="h-4 w-4" />
                 )}
                 Reset Daily Usage
               </Button>
@@ -876,84 +960,94 @@ export function AdminOrganizationDetail({ orgId }: Props) {
       </Card>
 
       {/* Danger Zone */}
-      <Card className="border-destructive/50">
+      <Card>
         <CardHeader>
-          <CardTitle className="text-destructive">Danger Zone</CardTitle>
+          <CardTitle className="text-status-failed-text">Danger Zone</CardTitle>
           <CardDescription>Irreversible actions</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-medium">Soft Delete</p>
-              <p className="text-sm text-muted-foreground">
-                Mark organization as deleted (plan set to "deleted")
-              </p>
-            </div>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="outline" className="border-destructive text-destructive">
-                  Soft Delete
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Soft Delete Organization?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This will mark the organization as deleted. The data will remain but the
-                    organization will be inaccessible.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    onClick={() => handleDelete(false)}
-                    className="bg-destructive text-destructive-foreground"
-                  >
+        <CardContent className="stack-y-4">
+          {!isDeleted && (
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="font-medium">Soft Delete</p>
+                <p className="text-sm text-muted-foreground">
+                  Mark organization as deleted (plan set to "deleted")
+                </p>
+              </div>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="danger" disabled={isDeleting}>
                     Soft Delete
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </div>
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Soft Delete Organization?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This will mark the organization as deleted. The data will remain but the
+                      organization will be inaccessible.
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      onClick={() => handleDelete(false)}
+                      className="bg-destructive text-destructive-foreground"
+                    >
+                      Soft Delete
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          )}
 
-          <div className="flex items-center justify-between border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4 first:border-t-0 first:pt-0">
             <div>
               <p className="font-medium">Permanently Delete</p>
               <p className="text-sm text-muted-foreground">
                 Delete organization and ALL associated data (jobs, keys, etc.)
               </p>
             </div>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button variant="destructive">
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete Forever
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Permanently Delete Organization?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    This action cannot be undone. This will permanently delete the organization{' '}
-                    <strong>{org.name}</strong> and all associated data including jobs, API keys,
-                    workers, and configurations.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    onClick={() => handleDelete(true)}
-                    className="bg-destructive text-destructive-foreground"
-                  >
-                    Yes, Delete Forever
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            <Button variant="danger" onClick={() => setHardDeleteOpen(true)} disabled={isDeleting}>
+              <Trash2 className="h-4 w-4" />
+              Delete Forever
+            </Button>
           </div>
         </CardContent>
       </Card>
+
+      <DangerConfirmDialog
+        open={hardDeleteOpen}
+        onOpenChange={setHardDeleteOpen}
+        onConfirm={() => handleDelete(true)}
+        title="Permanently delete organization"
+        description={
+          <>
+            This deletes <strong>{org.name}</strong> and everything in it. It cannot be undone.
+          </>
+        }
+        confirmText={org.slug}
+        confirmLabel="Delete forever"
+        isLoading={isDeleting}
+        warnings={[
+          'All jobs, queues, workers, schedules, workflows, webhooks and API keys are deleted',
+          ...(stillRunning ? [`Still running right now: ${stillRunning}`] : []),
+          'A paid subscription is canceled first',
+        ]}
+      />
     </div>
+  );
+}
+
+/** Why the action of a dialog failed: inside the dialog, because the page is behind it. */
+function DialogError({ message }: { message: string }) {
+  if (!message) return null;
+  return (
+    <Alert variant="destructive">
+      <AlertTriangle className="h-4 w-4" />
+      <AlertDescription>{message}</AlertDescription>
+    </Alert>
   );
 }
 
@@ -992,7 +1086,11 @@ function UsageBar({ label, usage }: UsageBarProps) {
         <span>{label}</span>
         <span
           className={
-            isCritical ? 'text-red-600' : isWarning ? 'text-amber-600' : 'text-muted-foreground'
+            isCritical
+              ? 'text-status-failed-text'
+              : isWarning
+                ? 'text-status-warning-foreground'
+                : 'text-muted-foreground'
           }
         >
           {usage.current} / {usage.limit ?? '∞'}

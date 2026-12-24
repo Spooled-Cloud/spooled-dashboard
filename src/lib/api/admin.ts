@@ -5,6 +5,7 @@
  * The admin key is stored in sessionStorage after login.
  */
 
+import { REQUEST_TIMEOUT_MS, startTimeLimit, timeLimitMessage } from './time-limit';
 import { getApiUrl } from '@/lib/constants/api';
 
 // ============================================================================
@@ -265,30 +266,43 @@ async function adminFetch<T>(endpoint: string, options: RequestInit = {}): Promi
   }
 
   const url = `${getApiUrl()}${endpoint}`;
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Admin-Key': adminKey,
-      ...options.headers,
-    },
-  });
+  const limit = startTimeLimit(REQUEST_TIMEOUT_MS, options.signal);
+  try {
+    const response = await fetch(url, {
+      ...options,
+      signal: limit.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Key': adminKey,
+        ...options.headers,
+      },
+    });
 
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new AdminAPIError(
-      error.message || `Request failed: ${response.status}`,
-      response.status,
-      error.error
-    );
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      // The key was changed on the server: forget it, so that the next page asks for the new one.
+      if (response.status === 401) clearAdminKey();
+      throw new AdminAPIError(
+        error.message || `Request failed: ${response.status}`,
+        response.status,
+        // The admin key check answers `{ error, message }`, every handler `{ code, message }`.
+        error.code ?? error.error
+      );
+    }
+
+    // Handle 204 No Content
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    return await response.json();
+  } catch (error) {
+    if (limit.expired())
+      throw new Error(timeLimitMessage(REQUEST_TIMEOUT_MS, options.method), { cause: error });
+    throw error;
+  } finally {
+    limit.done();
   }
-
-  // Handle 204 No Content
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json();
 }
 
 // ============================================================================
@@ -297,19 +311,35 @@ async function adminFetch<T>(endpoint: string, options: RequestInit = {}): Promi
 
 export const adminAPI = {
   /**
-   * Verify admin key is valid by making a test request
+   * Whether the server takes this key. False only when it says no (401); anything else that
+   * goes wrong throws, because it says nothing about the key.
    */
   async verifyKey(key: string): Promise<boolean> {
     const url = `${getApiUrl()}/api/v1/admin/stats`;
+    const limit = startTimeLimit(REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch(url, {
+        signal: limit.signal,
         headers: {
           'X-Admin-Key': key,
         },
       });
-      return response.ok;
-    } catch {
-      return false;
+      if (response.ok) return true;
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 401 && body.error !== 'admin_not_configured') return false;
+      throw new AdminAPIError(
+        body.message || `The server answered ${response.status}. Try again.`,
+        response.status,
+        body.code ?? body.error
+      );
+    } catch (error) {
+      if (limit.expired()) throw new Error(timeLimitMessage(REQUEST_TIMEOUT_MS), { cause: error });
+      if (error instanceof AdminAPIError) throw error;
+      throw new Error('Could not reach the server. Check the connection and try again.', {
+        cause: error,
+      });
+    } finally {
+      limit.done();
     }
   },
 

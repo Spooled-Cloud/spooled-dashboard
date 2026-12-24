@@ -2,22 +2,19 @@ import { ProtectedPage } from '@/components/providers/ProtectedPage';
 import { FeatureGate } from '@/components/providers/FeatureGate';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Fact } from '@/components/ui/panel';
+import { PageHeader } from '@/components/ui/page-header';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { RefreshFailed } from '@/components/ui/refresh-failed';
+import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import { schedulesAPI } from '@/lib/api/schedules';
+import { EmptyState } from '@/components/ui/empty-state';
+import { RunsAheadPanel } from '@/components/thread/RunsAheadPanel';
 import { queryKeys } from '@/lib/query-client';
 import { formatRelativeTime } from '@/lib/utils/format';
-import {
-  RefreshCw,
-  Play,
-  Pause,
-  Trash2,
-  Clock,
-  Calendar,
-  CheckCircle,
-  XCircle,
-} from 'lucide-react';
+import { RefreshCw, Play, Pause, Trash2, CheckCircle, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { CreateScheduleDialog } from './CreateScheduleDialog';
 import type { Schedule } from '@/lib/types';
@@ -31,7 +28,7 @@ function ScheduleStatusBadge({
 }) {
   if (!enabled) {
     return (
-      <Badge variant="outline" className="border-gray-500 text-gray-600">
+      <Badge variant="outline" className="text-status-paused-foreground">
         <Pause className="mr-1 h-3 w-3" />
         Paused
       </Badge>
@@ -39,7 +36,7 @@ function ScheduleStatusBadge({
   }
   if (lastStatus === 'failed') {
     return (
-      <Badge variant="outline" className="border-red-500 text-red-600">
+      <Badge variant="outline" className="text-status-failed-text">
         <XCircle className="mr-1 h-3 w-3" />
         Last Run Failed
       </Badge>
@@ -47,14 +44,14 @@ function ScheduleStatusBadge({
   }
   if (lastStatus === 'success') {
     return (
-      <Badge variant="outline" className="border-green-500 text-green-600">
+      <Badge variant="outline" className="text-status-completed-foreground">
         <CheckCircle className="mr-1 h-3 w-3" />
         Active
       </Badge>
     );
   }
   return (
-    <Badge variant="outline" className="border-blue-500 text-blue-600">
+    <Badge variant="outline" className="text-status-scheduled-foreground">
       Active
     </Badge>
   );
@@ -65,13 +62,20 @@ function SchedulesListContent() {
 
   const {
     data: schedules,
-    isLoading,
+    isLoading: isPendingLoad,
     error,
     refetch,
+    errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.schedules.list(),
     queryFn: () => schedulesAPI.list(),
     refetchInterval: 30000,
+  });
+  const { loadError, refreshError, isLoading } = useQueryOutcome({
+    data: schedules,
+    error,
+    isLoading: isPendingLoad,
+    errorUpdateCount,
   });
 
   const resumeMutation = useMutation({
@@ -153,56 +157,57 @@ function SchedulesListContent() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Schedules</h1>
-          <p className="text-muted-foreground">Manage cron-based job schedules</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()}>
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
-          </Button>
-          <CreateScheduleDialog
-            onSuccess={() => {
-              refetch();
-            }}
-          />
-        </div>
-      </div>
+    <div className="stack-y-6">
+      <PageHeader
+        title="Schedules"
+        description="Manage cron-based job schedules"
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+            <CreateScheduleDialog
+              onSuccess={() => {
+                refetch();
+              }}
+            />
+          </>
+        }
+      />
+
+      <RefreshFailed error={refreshError} />
+
+      {schedules && <RunsAheadPanel schedules={schedules} />}
 
       <Card>
         <CardContent className="p-0">
           {isLoading ? (
-            <div className="space-y-3 p-4">
+            <div className="stack-y-3 p-4">
               {[1, 2, 3, 4, 5].map((i) => (
                 <Skeleton key={i} className="h-24 w-full" />
               ))}
             </div>
-          ) : error ? (
+          ) : loadError ? (
             <div className="p-8 text-center">
               <p className="text-destructive">Failed to load schedules</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {error instanceof Error ? error.message : 'An error occurred'}
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">{loadError.message}</p>
             </div>
           ) : !schedules || schedules.length === 0 ? (
-            <div className="p-8 text-center text-muted-foreground">
-              <Calendar className="mx-auto mb-3 h-12 w-12 opacity-50" />
-              <p className="mb-1 text-lg font-medium">No schedules found</p>
-              <p className="text-sm">Create your first schedule to automate job creation</p>
-            </div>
+            <EmptyState
+              title="No schedules found"
+              description="Create your first schedule to automate job creation"
+            />
           ) : (
             <div className="divide-y">
               {schedules.map((schedule) => (
-                <div key={schedule.id} className="hover:bg-muted/30 p-6 transition-colors">
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
-                      <div className="mb-2 flex items-center gap-3">
+                <div key={schedule.id} className="px-5 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                    <div className="min-w-0 flex-1 basis-72">
+                      <div className="flex flex-wrap items-center gap-2">
                         <a
                           href={`/schedules/${schedule.id}`}
-                          className="text-lg font-semibold hover:text-primary"
+                          className="font-semibold break-all hover:text-primary"
                         >
                           {schedule.name}
                         </a>
@@ -213,52 +218,41 @@ function SchedulesListContent() {
                       </div>
 
                       {schedule.description && (
-                        <p className="mb-3 text-sm text-muted-foreground">{schedule.description}</p>
+                        <p className="text-sm text-muted-foreground">{schedule.description}</p>
                       )}
 
-                      <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">
-                        <div>
-                          <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <Clock className="h-3 w-3" />
-                            Cron
-                          </p>
-                          <p className="mt-1 font-mono text-sm">{schedule.cron_expression}</p>
-                        </div>
-                        <div>
-                          <p className="text-xs text-muted-foreground">Queue</p>
-                          <Badge variant="outline" className="mt-1 text-xs">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+                        <Fact label="Cron">
+                          <span className="font-mono">{schedule.cron_expression}</span>
+                        </Fact>
+                        <Fact label="Queue">
+                          <Badge variant="outline" className="text-xs">
                             {schedule.queue}
                           </Badge>
-                        </div>
-                        <div>
-                          <p className="text-xs text-muted-foreground">Job Type</p>
-                          <p className="mt-1 text-sm font-medium">{schedule.job_type}</p>
-                        </div>
-                        <div>
-                          <p className="text-xs text-muted-foreground">Timezone</p>
-                          <p className="mt-1 text-sm font-medium">{schedule.timezone}</p>
-                        </div>
+                        </Fact>
+                        {schedule.job_type && <Fact label="Job Type">{schedule.job_type}</Fact>}
+                        <Fact label="Timezone">{schedule.timezone}</Fact>
                       </div>
 
-                      <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                         {schedule.last_run && (
                           <span>Last run {formatRelativeTime(schedule.last_run)}</span>
                         )}
-                        {schedule.next_run && (
+                        {schedule.enabled && schedule.next_run && (
                           <span>Next run {formatRelativeTime(schedule.next_run)}</span>
                         )}
                         <span>Created {formatRelativeTime(schedule.created_at)}</span>
                       </div>
                     </div>
 
-                    <div className="ml-4 flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => handleTrigger(schedule)}
                         disabled={triggerMutation.isPending}
                       >
-                        <Play className="mr-2 h-4 w-4" />
+                        <Play className="h-4 w-4" />
                         Run Now
                       </Button>
                       <Button
@@ -269,23 +263,25 @@ function SchedulesListContent() {
                       >
                         {schedule.enabled ? (
                           <>
-                            <Pause className="mr-2 h-4 w-4" />
+                            <Pause className="h-4 w-4" />
                             Pause
                           </>
                         ) : (
                           <>
-                            <Play className="mr-2 h-4 w-4" />
+                            <Play className="h-4 w-4" />
                             Resume
                           </>
                         )}
                       </Button>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="icon"
+                        className="text-muted-foreground hover:text-status-failed-text"
                         onClick={() => handleDelete(schedule)}
+                        aria-label={`Delete schedule ${schedule.name}`}
                         disabled={deleteMutation.isPending}
                       >
-                        <Trash2 className="h-4 w-4 text-destructive" />
+                        <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>
                   </div>

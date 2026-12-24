@@ -1,3 +1,4 @@
+import { ErrorBoundary } from '@/components/error/ErrorBoundary';
 import { RuntimeConfigBootstrap } from '@/components/providers/RuntimeConfigBootstrap';
 import { AdminDashboard } from '@/components/admin/AdminDashboard';
 import { AdminOrganizationDetail } from '@/components/admin/AdminOrganizationDetail';
@@ -7,7 +8,9 @@ import { AdminPlansPage } from '@/components/admin/AdminPlansPage';
 export function AdminDashboardShell() {
   return (
     <RuntimeConfigBootstrap>
-      <AdminDashboard />
+      <ErrorBoundary>
+        <AdminDashboard />
+      </ErrorBoundary>
     </RuntimeConfigBootstrap>
   );
 }
@@ -15,7 +18,9 @@ export function AdminDashboardShell() {
 export function AdminOrganizationsShell() {
   return (
     <RuntimeConfigBootstrap>
-      <AdminOrganizationsList />
+      <ErrorBoundary>
+        <AdminOrganizationsList />
+      </ErrorBoundary>
     </RuntimeConfigBootstrap>
   );
 }
@@ -23,7 +28,9 @@ export function AdminOrganizationsShell() {
 export function AdminOrganizationDetailShell({ orgId }: { orgId: string }) {
   return (
     <RuntimeConfigBootstrap>
-      <AdminOrganizationDetail orgId={orgId} />
+      <ErrorBoundary>
+        <AdminOrganizationDetail orgId={orgId} />
+      </ErrorBoundary>
     </RuntimeConfigBootstrap>
   );
 }
@@ -31,7 +38,9 @@ export function AdminOrganizationDetailShell({ orgId }: { orgId: string }) {
 export function AdminPlansShell() {
   return (
     <RuntimeConfigBootstrap>
-      <AdminPlansPage />
+      <ErrorBoundary>
+        <AdminPlansPage />
+      </ErrorBoundary>
     </RuntimeConfigBootstrap>
   );
 }

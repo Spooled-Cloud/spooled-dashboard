@@ -6,7 +6,7 @@
  * rows and the failed / dead-letter counts in 0.1.75.
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/mocks/server';
 import { mockDashboard } from '@/test/mocks/handlers';
@@ -72,7 +72,7 @@ function colouredText(root: Element, theme: Theme): ColouredText[] {
  * Text with a token colour that is below WCAG AA, as "text is class". Normal text is measured
  * against the page and a card. A near-white `text-NAME-foreground` is measured against its own
  * solid `bg-NAME` fill when the same element has one (a destructive button), and fails
- * without it.
+ * without it. `text-thread-NAME` is for words on the dark green and only allowed there.
  */
 function unreadableText(root: Element, theme: Theme): string[] {
   const { page, card } = surfaces(theme);
@@ -80,6 +80,10 @@ function unreadableText(root: Element, theme: Theme): string[] {
   return colouredText(root, theme)
     .filter(({ className, carrier }) => {
       const colour = textClassColor(className, theme)!;
+      if (className.startsWith('text-thread')) {
+        const ground = carrier.closest('.bg-sidebar') ? tokenColor(theme, '--sidebar') : card;
+        return contrastRatio(colour, ground) < WCAG_AA_TEXT;
+      }
       const solid = solidOnly.find((name) => className === `text-${name}-foreground`);
       if (solid && carrier.classList.contains(`bg-${solid}`)) {
         return contrastRatio(colour, tokenColor(theme, `--${solid}`)) < WCAG_AA_TEXT;
@@ -94,19 +98,6 @@ function unreadableText(root: Element, theme: Theme): string[] {
 beforeEach(async () => {
   await mockAuthenticatedState();
   server.use(http.get(`${API_BASE}/api/v1/dashboard`, () => HttpResponse.json(busyDashboard)));
-  // recharts constructs a ResizeObserver; the shared test setup mock is not constructible.
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  );
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe('queue rows on the operations home', () => {
@@ -134,7 +125,8 @@ describe('queue rows on the operations home', () => {
 describe('the whole operations home', () => {
   it.each(THEMES)('has no unreadable status text, %s theme', async (theme) => {
     const { container } = render(<DashboardHomeEnhanced />);
-    await screen.findByText('billing');
+    // Once in the live drawing, once in the list of queues.
+    expect(await screen.findAllByText('billing')).toHaveLength(2);
 
     // The failed / dead-letter counts (12 and 30) are there and are inspected too.
     const inspected = colouredText(container, theme).map(({ text }) => text);

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import userEvent from '@testing-library/user-event';
+import { toast } from 'sonner';
 import { render, screen, waitFor, within, mockAuthenticatedState } from '@/test/utils';
 import { server } from '@/test/mocks/server';
 import { queryClient } from '@/lib/query-client';
@@ -97,6 +98,8 @@ describe('WebhooksListPage', () => {
 
     afterEach(() => {
       window.history.replaceState({}, '', '/');
+      // Toasts are kept outside the components and a new Toaster shows the ones still open.
+      toast.dismiss();
     });
 
     it('opens that webhook’s delivery history and keeps the address a deep link', async () => {
@@ -152,5 +155,34 @@ describe('WebhooksListPage', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.queryByText('Webhook not found')).not.toBeInTheDocument();
     });
+  });
+
+  it('tests a disabled webhook and keeps its posting secret off the page', async () => {
+    let tested = '';
+    server.use(
+      http.get(`${API_BASE}/api/v1/outgoing-webhooks`, () =>
+        HttpResponse.json([
+          {
+            ...mockWebhooks[0],
+            url: 'https://hooks.slack.com/services/T000/B000/s3cr3tTOKEN',
+            format: 'slack',
+            enabled: false,
+            last_status: 'auto_disabled',
+            failure_count: 20,
+          },
+        ])
+      ),
+      http.post(`${API_BASE}/api/v1/outgoing-webhooks/:id/test`, ({ params }) => {
+        tested = String(params.id);
+        return HttpResponse.json({ success: true, status_code: 200, response_time_ms: 5 });
+      })
+    );
+    const user = userEvent.setup();
+    render(<WebhooksListPage />);
+    const button = await screen.findByRole('button', { name: 'Test' });
+    expect(document.body.textContent).not.toContain('s3cr3t');
+    expect(button).toBeEnabled();
+    await user.click(button);
+    await waitFor(() => expect(tested).toBe(mockWebhooks[0].id));
   });
 });

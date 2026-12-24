@@ -27,7 +27,11 @@ interface DataTableContainerProps {
 }
 
 export function DataTableContainer({ children, className }: DataTableContainerProps) {
-  return <div className={cn('rounded-lg border bg-card', className)}>{children}</div>;
+  return (
+    <div className={cn('overflow-hidden rounded-lg border bg-card shadow-xs', className)}>
+      {children}
+    </div>
+  );
 }
 
 interface DataTableProps {
@@ -54,11 +58,7 @@ interface DataTableHeaderProps {
 export function DataTableHeader({ children, className, sticky = true }: DataTableHeaderProps) {
   return (
     <thead
-      className={cn(
-        'bg-muted/50 border-b [&_tr]:border-b',
-        sticky && 'bg-muted/95 sticky top-0 z-10 backdrop-blur-sm',
-        className
-      )}
+      className={cn('border-b [&_tr]:border-b', sticky && 'sticky top-0 z-10 bg-card', className)}
     >
       {children}
     </thead>
@@ -95,7 +95,7 @@ export function DataTableHead({
   return (
     <th
       className={cn(
-        'h-11 px-4 font-medium text-muted-foreground',
+        'h-10 px-4 text-xs font-medium text-muted-foreground',
         alignmentClasses[align],
         sortable && 'cursor-pointer select-none hover:text-foreground',
         className
@@ -129,9 +129,9 @@ export function DataTableRow({
   return (
     <tr
       className={cn(
-        'border-b transition-colors',
+        'border-b transition-colors [tbody_&]:hover:bg-muted/50',
         clickable && 'cursor-pointer',
-        highlighted ? 'bg-accent/50' : 'hover:bg-muted/30',
+        highlighted ? '' : '',
         className
       )}
       {...props}
@@ -168,7 +168,7 @@ export function DataTableCell({
   return (
     <td
       className={cn(
-        'p-4 align-middle',
+        'px-4 py-2 align-middle',
         alignmentClasses[align],
         mono && 'font-mono text-xs',
         muted && 'text-muted-foreground',
@@ -188,7 +188,7 @@ interface DataTableLoadingProps {
 
 export function DataTableLoading({ rows = 5, columns = 5 }: DataTableLoadingProps) {
   return (
-    <div className="space-y-3 p-4">
+    <div className="stack-y-3 p-4">
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="flex gap-4">
           {Array.from({ length: columns }).map((_, j) => (
@@ -292,7 +292,12 @@ export function DataTablePagination({
   const canGoNext = totalExact ? currentPage < totalPages : hasMore;
 
   return (
-    <div className={cn('flex items-center justify-between border-t px-4 py-3', className)}>
+    <div
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3',
+        className
+      )}
+    >
       {totalExact ? (
         <p className="text-sm text-muted-foreground">
           Showing <span className="font-medium">{startItem}</span> to{' '}
@@ -309,6 +314,7 @@ export function DataTablePagination({
             size="icon"
             className="h-8 w-8"
             onClick={() => onPageChange(1)}
+            aria-label="First page"
             disabled={currentPage === 1}
           >
             <ChevronsLeft className="h-4 w-4" />
@@ -341,6 +347,7 @@ export function DataTablePagination({
             size="icon"
             className="h-8 w-8"
             onClick={() => onPageChange(totalPages)}
+            aria-label="Last page"
             disabled={currentPage >= totalPages}
           >
             <ChevronsRight className="h-4 w-4" />
@@ -382,6 +389,7 @@ export function CopyButton({ value, className }: CopyButtonProps) {
         className
       )}
       title="Copy to clipboard"
+      aria-label={copied ? 'Copied' : 'Copy to clipboard'}
     >
       <AnimatePresence mode="wait">
         {copied ? (

@@ -104,7 +104,7 @@ export function AdminPlansPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-6 p-6">
+      <div className="stack-y-6 p-6">
         <div className="flex items-center justify-between">
           <Skeleton className="h-10 w-64" />
           <Skeleton className="h-10 w-24" />
@@ -128,12 +128,11 @@ export function AdminPlansPage() {
   }
 
   const orderedPlans = ['free', 'starter', 'pro', 'enterprise'];
-  const sortedPlans = plans?.sort(
-    (a, b) => orderedPlans.indexOf(a.tier) - orderedPlans.indexOf(b.tier)
-  );
+  const sortedPlans =
+    plans && [...plans].sort((a, b) => orderedPlans.indexOf(a.tier) - orderedPlans.indexOf(b.tier));
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="stack-y-6 p-6">
       <PageHeader
         title="Plan Limits"
         description="Compare features and limits across all plan tiers"
@@ -141,12 +140,15 @@ export function AdminPlansPage() {
         backLabel="Admin Dashboard"
         actions={
           <Button variant="outline" onClick={handleLogout}>
-            <LogOut className="mr-2 h-4 w-4" />
+            <LogOut className="h-4 w-4" />
             Logout
           </Button>
         }
       >
-        <Badge variant="outline" className="mt-2 w-fit border-amber-500 text-amber-600">
+        <Badge
+          variant="outline"
+          className="mt-2 w-fit border-status-warning text-status-warning-foreground"
+        >
           <Shield className="mr-1.5 h-3 w-3" />
           Admin View
         </Badge>
@@ -161,7 +163,7 @@ export function AdminPlansPage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: idx * 0.1 }}
           >
-            <Card className={plan.tier === 'pro' ? 'ring-primary/20 border-primary ring-1' : ''}>
+            <Card className={plan.tier === 'pro' ? 'border-primary ring-1' : ''}>
               <CardHeader className="pb-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -179,8 +181,8 @@ export function AdminPlansPage() {
                   {plan.tier === 'enterprise' && 'For large-scale deployments'}
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-2 text-sm">
-                <div className="bg-muted/50 flex items-center justify-between rounded-lg px-3 py-2">
+              <CardContent className="stack-y-2 text-sm">
+                <div className="flex items-center justify-between rounded-lg px-3 py-2">
                   <span className="text-muted-foreground">Jobs/day</span>
                   <span className="font-semibold">
                     {plan.max_jobs_per_day === null ? (
@@ -190,15 +192,15 @@ export function AdminPlansPage() {
                     )}
                   </span>
                 </div>
-                <div className="bg-muted/50 flex items-center justify-between rounded-lg px-3 py-2">
+                <div className="flex items-center justify-between rounded-lg px-3 py-2">
                   <span className="text-muted-foreground">Rate limit</span>
                   <span className="font-semibold">{plan.rate_limit_requests_per_second}/s</span>
                 </div>
-                <div className="bg-muted/50 flex items-center justify-between rounded-lg px-3 py-2">
+                <div className="flex items-center justify-between rounded-lg px-3 py-2">
                   <span className="text-muted-foreground">Retention</span>
                   <span className="font-semibold">{plan.job_retention_days} days</span>
                 </div>
-                <div className="bg-muted/50 flex items-center justify-between rounded-lg px-3 py-2">
+                <div className="flex items-center justify-between rounded-lg px-3 py-2">
                   <span className="text-muted-foreground">Workflows</span>
                   <span className="font-semibold">
                     {plan.max_workflows === null ? (
