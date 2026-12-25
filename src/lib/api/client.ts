@@ -129,6 +129,11 @@ interface RequestOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+/** What a reading call takes: the signal that ends it when nobody waits for the answer. */
+export interface ReadOptions {
+  signal?: AbortSignal;
+}
+
 class APIClient {
   private getBaseUrl: () => string;
   private getToken: (() => string | null) | null = null;

@@ -2,7 +2,7 @@
  * API Keys API
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import { parseHasMore } from './jobs';
 
@@ -109,7 +109,7 @@ export const apiKeysAPI = {
    * A repeated full page sets `newestOnly`: the caller must not label that
    * slice as every key the organization has.
    */
-  list: async (): Promise<ApiKeyList> => {
+  list: async (options?: ReadOptions): Promise<ApiKeyList> => {
     const keys: APIKey[] = [];
     const seen = new Set<string>();
     let offset = 0;
@@ -118,7 +118,8 @@ export const apiKeysAPI = {
     for (let page = 0; page < API_KEYS_MAX_PAGES; page++) {
       const { data, headers } = await apiClient.getWithHeaders<APIKey[]>(
         API_ENDPOINTS.API_KEYS.LIST,
-        { limit: API_KEYS_PAGE_SIZE, offset }
+        { limit: API_KEYS_PAGE_SIZE, offset },
+        options
       );
       const rows = Array.isArray(data) ? data : [];
       let added = 0;

@@ -92,9 +92,7 @@ export type EmailLoginVerifyResponse =
 // ============================================================================
 
 export type JobStatus =
-  'pending' | 'scheduled' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'deadletter';
-
-export type BackoffType = 'exponential' | 'linear' | 'fixed';
+  'pending' | 'scheduled' | 'processing' | 'completed' | 'cancelled' | 'deadletter';
 
 export interface Job {
   id: string;
@@ -106,7 +104,6 @@ export interface Job {
   priority: number;
   attempt: number;
   max_retries: number;
-  backoff_type: BackoffType;
   timeout_ms?: number;
   created_at: string;
   scheduled_at?: string;
@@ -131,7 +128,6 @@ export interface CreateJobRequest {
   payload: unknown;
   priority?: number;
   max_retries?: number;
-  backoff_type?: BackoffType;
   timeout_ms?: number;
   scheduled_at?: string;
   metadata?: Record<string, string>;
@@ -293,7 +289,11 @@ export interface Schedule {
   payload: Record<string, unknown>;
   enabled: boolean;
   last_run?: string;
-  last_run_status?: 'success' | 'failed';
+  /**
+   * How the last run ended, or `running` while its job has not ended (backend 0.1.135). Absent
+   * when the schedule never ran or the server does not say. A newer server may add values.
+   */
+  last_run_status?: 'running' | 'success' | 'failed' | (string & {});
   last_job_id?: string;
   next_run?: string;
   created_at: string;
@@ -369,10 +369,7 @@ export interface DashboardData {
     total: number;
     healthy: number;
     unhealthy: number;
-    /**
-     * Workers with no recent heartbeat. Set when the overview counts them
-     * itself; absent when a silent worker is missing from `total` entirely.
-     */
+    /** Workers that signed off or are silent for two minutes (backend 0.1.135). */
     offline?: number;
   };
   recent_activity: {

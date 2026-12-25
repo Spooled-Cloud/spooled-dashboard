@@ -64,8 +64,8 @@ export function useDashboard({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     enabled,
     queryKey: queryKeys.dashboard.overview(),
-    queryFn: async () => {
-      const data = await dashboardAPI.getOverview();
+    queryFn: async ({ signal }) => {
+      const data = await dashboardAPI.getOverview({ signal });
       return normalizeDashboardData(data);
     },
     refetchInterval: 30000, // Refresh every 30 seconds

@@ -59,7 +59,7 @@ export function CommandPalette() {
     let isCurrent = true;
     queuesAPI
       .list()
-      .then((list) => isCurrent && setQueues(list.map((queue) => queue.name)))
+      .then((list) => isCurrent && setQueues(list.queues.map((queue) => queue.name)))
       .catch(() => undefined); // the pages can still be reached
     return () => {
       isCurrent = false;

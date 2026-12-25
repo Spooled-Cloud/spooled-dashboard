@@ -211,7 +211,7 @@ describe('jobsAPI', () => {
     });
 
     it('filters the mock backend by a status list', async () => {
-      const result = await jobsAPI.list({ status: ['completed', 'failed'] });
+      const result = await jobsAPI.list({ status: ['completed', 'deadletter'] });
       expect(result.data.map((j) => j.id).sort()).toEqual(['job-1', 'job-3']);
     });
 
@@ -570,9 +570,9 @@ describe('jobsAPI', () => {
       await expect(jobsAPI.get('non-existent')).rejects.toThrow();
     });
 
-    it('maps failed_at for failed jobs', async () => {
+    it('maps failed_at for dead-lettered jobs', async () => {
       const job = await jobsAPI.get('job-3');
-      expect(job.status).toBe('failed');
+      expect(job.status).toBe('deadletter');
       expect(job.failed_at).toBeTruthy();
     });
 
@@ -781,7 +781,7 @@ describe('jobsAPI', () => {
           return HttpResponse.json(statsBody);
         })
       );
-      expect(await jobsAPI.getListTotal({ status: ['failed', 'deadletter'] })).toBeUndefined();
+      expect(await jobsAPI.getListTotal({ status: ['cancelled', 'deadletter'] })).toBeUndefined();
       expect(statsCalls).toBe(0);
     });
 

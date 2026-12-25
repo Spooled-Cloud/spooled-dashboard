@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -50,6 +50,38 @@ export function loginTokensFromEmailVerify(response: {
   };
 }
 
+/** An API that does not answer must not keep the sign-in form away for long. */
+export const SESSION_CHECK_TIMEOUT_MS = 5_000;
+
+/**
+ * Sends a visitor who is signed in on to the overview. True while that is being decided, so
+ * that the sign-in form does not show first. Asked once: signing in on this page has its own
+ * way onwards, and a session the server refuses is cleared and gets the form.
+ */
+function useSignedInRedirect(accessToken: string | null, expiresAt: number | null): boolean {
+  // The stored session as the page found it; one that has run out is not worth asking about.
+  const [stored] = useState(() => Boolean(accessToken) && (!expiresAt || Date.now() < expiresAt));
+  const [checking, setChecking] = useState(stored);
+
+  useEffect(() => {
+    if (!stored) return;
+    let cancelled = false;
+    apiClient
+      .get(API_ENDPOINTS.AUTH.ME, undefined, { timeoutMs: SESSION_CHECK_TIMEOUT_MS })
+      .then(() => {
+        if (!cancelled) window.location.replace('/dashboard');
+      })
+      .catch(() => {
+        if (!cancelled) setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stored]);
+
+  return checking;
+}
+
 export function LoginPage() {
   const [apiKey, setApiKey] = useState('');
   const [mode, setMode] = useState<'api_key' | 'email'>('api_key');
@@ -59,7 +91,8 @@ export function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const { setAuth } = useAuthStore();
+  const { setAuth, accessToken, expiresAt } = useAuthStore();
+  const checkingSession = useSignedInRedirect(accessToken, expiresAt);
   const turnstileSiteKey = getRuntimeConfig().turnstileSiteKey;
   const captcha = useRef<TurnstileHandle | null>(null);
   const [captchaState, setCaptchaState] = useState<TurnstileState | null>(null);
@@ -172,6 +205,17 @@ export function LoginPage() {
       setIsLoading(false);
     }
   };
+
+  if (checkingSession) {
+    return (
+      <AuthFrame title="Sign In">
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Checking your session...
+        </p>
+      </AuthFrame>
+    );
+  }
 
   return (
     <AuthFrame

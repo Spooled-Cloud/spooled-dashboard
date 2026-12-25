@@ -77,7 +77,7 @@ const IN_FLIGHT_WINDOW_MS = 15 * 60 * 1000;
 function useScheduleHistory(scheduleId: string) {
   return useQuery({
     queryKey: queryKeys.schedules.history(scheduleId),
-    queryFn: () => schedulesAPI.getHistory(scheduleId),
+    queryFn: ({ signal }) => schedulesAPI.getHistory(scheduleId, { signal }),
     // Poll fast only while a run on screen (the newest 10) is in flight and
     // recent: a run stuck pending (paused queue, no worker) must not keep the
     // page polling every 5 s for as long as the tab stays open.
@@ -188,7 +188,7 @@ function ScheduleDetailsContent({ scheduleId }: ScheduleDetailsContentProps) {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.schedules.detail(scheduleId),
-    queryFn: () => schedulesAPI.get(scheduleId),
+    queryFn: ({ signal }) => schedulesAPI.get(scheduleId, { signal }),
     // Last Run and Next Run move with every run.
     refetchInterval: (query) => (isNotFoundAnswer(query.state.error) ? false : IDLE_REFETCH_MS),
   });

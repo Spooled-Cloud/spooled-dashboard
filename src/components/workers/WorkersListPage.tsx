@@ -15,7 +15,7 @@ import { DataTableLoading } from '@/components/ui/data-table';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshFailed } from '@/components/ui/refresh-failed';
 import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
-import { workersAPI, workerAddsCapacity, WORKERS_LIST_LIMIT } from '@/lib/api/workers';
+import { workersAPI, workerAddsCapacity } from '@/lib/api/workers';
 import { useDashboard } from '@/lib/hooks/useDashboard';
 import { DEREGISTER_EFFECT_WARNINGS, DEREGISTERED_TOAST } from './deregister-text';
 import { queryKeys } from '@/lib/query-client';
@@ -43,7 +43,7 @@ function WorkersListContent() {
   const [workerToDeregister, setWorkerToDeregister] = useState<Worker | null>(null);
 
   const {
-    data: workers,
+    data: list,
     isLoading: isPendingLoad,
     error,
     refetch,
@@ -51,11 +51,12 @@ function WorkersListContent() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.workers.list(),
-    queryFn: () => workersAPI.list(),
+    queryFn: ({ signal }) => workersAPI.list({ signal }),
     refetchInterval: 5000,
   });
+  const workers = list?.workers;
   const { loadError, refreshError, isLoading } = useQueryOutcome({
-    data: workers,
+    data: list,
     error,
     isLoading: isPendingLoad,
     errorUpdateCount,
@@ -98,12 +99,14 @@ function WorkersListContent() {
   const totalConcurrency =
     workers?.filter(workerAddsCapacity).reduce((acc, w) => acc + w.concurrency, 0) || 0;
 
-  // The list ends at its limit, so a full one is only the workers with the latest heartbeat.
+  // A server that cannot page the list answers with the workers of the latest heartbeats only.
   // The overview counts all of them; the figures per status exist for the listed ones only.
-  const cutOff = (workers?.length ?? 0) >= WORKERS_LIST_LIMIT;
+  const cutOff = list !== undefined && !list.complete;
   const { data: overview } = useDashboard({ enabled: cutOff });
   const total = Math.max(overview?.workers?.total ?? 0, workers?.length ?? 0);
   const ofShown = (title: string) => (cutOff ? `${title} shown` : title);
+  // Backend 0.1.135 counts them itself, the ones beyond the list too.
+  const countedOffline = cutOff ? overview?.workers?.offline : undefined;
 
   return (
     <div className="stack-y-6">
@@ -131,7 +134,10 @@ function WorkersListContent() {
             tone={degradedWorkers > 0 ? 'warning' : 'default'}
           />
           <Figure label={ofShown('Draining')} value={drainingWorkers} />
-          <Figure label={ofShown('Offline')} value={offlineWorkers} />
+          <Figure
+            label={countedOffline === undefined ? ofShown('Offline') : 'Offline'}
+            value={countedOffline ?? offlineWorkers}
+          />
           <Figure
             label={cutOff ? 'Capacity shown' : 'Total Capacity'}
             value={totalConcurrency}
@@ -142,7 +148,7 @@ function WorkersListContent() {
 
       {cutOff && (
         <p role="status" className="text-sm text-status-warning-foreground">
-          Only the {WORKERS_LIST_LIMIT} workers with the latest heartbeat are shown
+          Only the {formatNumber(workers?.length ?? 0)} workers with the latest heartbeat are shown
           {overview ? ` of ${formatNumber(total)}` : ''}. The figures per status count those.
         </p>
       )}

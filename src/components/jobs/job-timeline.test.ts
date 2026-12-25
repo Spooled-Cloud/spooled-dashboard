@@ -14,7 +14,6 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     priority: 0,
     attempt: 0,
     max_retries: 3,
-    backoff_type: 'exponential',
     created_at: '2026-10-11T10:00:00Z',
     ...overrides,
   };

@@ -22,9 +22,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { RefreshFailed } from '@/components/ui/refresh-failed';
 import { InlineError } from '@/components/ui/inline-error';
 import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
-import { queuesAPI, QUEUES_LIST_LIMIT } from '@/lib/api/queues';
+import { queuesAPI } from '@/lib/api/queues';
 import { jobsAPI, DLQ_PURGE_MAX_LIMIT, DLQ_RETRY_MAX_LIMIT } from '@/lib/api/jobs';
-import { workersAPI, WORKERS_LIST_LIMIT } from '@/lib/api/workers';
+import { workersAPI } from '@/lib/api/workers';
 import {
   homeWorkerHealth,
   liveLanes,
@@ -194,7 +194,13 @@ function computeSignals(
       message: `Backlog concentrated in "${busiestQueue.name}" (${formatNumber(busiestPending)} pending)`,
       href: `/jobs?queue=${busiestQueue.name}&status=pending`,
     });
-  } else if (totalPending >= 20 && uncounted / totalPending >= 0.6) {
+    // Before backend 0.1.135 the listed queues were not the busiest ones, so a full queue
+    // could be among the others. That version is the first that counts offline workers.
+  } else if (
+    data.workers?.offline === undefined &&
+    totalPending >= 20 &&
+    uncounted / totalPending >= 0.6
+  ) {
     signals.push({
       id: 'backlog',
       severity: 'warning',
@@ -496,7 +502,7 @@ export function QueuesPanel() {
   const { data, isLoading } = useDashboard();
   const { data: configuredQueues, isFetched: queuesFetched } = useQuery({
     queryKey: queryKeys.queues.list(),
-    queryFn: () => queuesAPI.list(),
+    queryFn: ({ signal }) => queuesAPI.list({ signal }),
     refetchInterval: 30000,
   });
 
@@ -531,7 +537,7 @@ export function QueuesPanel() {
 
   // Overview queues come from job rows. A configured queue with none left
   // is only on GET /queues; keep it, including when it is paused.
-  const queues = mergeHomeQueues(data?.queues, configuredQueues);
+  const queues = mergeHomeQueues(data?.queues, configuredQueues?.queues);
   const topQueues = visibleHomeQueues(queues);
   const uncounted = uncountedBacklog(data?.jobs, data?.queues);
   // The jobs in queues without a count take their place in the order like a queue would.
@@ -681,14 +687,17 @@ function RecentFailuresPanel() {
   } = useQuery({
     // `failed` is never set on a job: a job that runs out of retries is dead-lettered.
     queryKey: queryKeys.jobs.list({ status: 'deadletter', per_page: 5 }),
-    queryFn: () =>
-      jobsAPI.list({
-        status: 'deadletter',
-        per_page: 5,
-        // The newest failures, not the newest jobs: a job can fail for good days after its creation.
-        sort_by: 'updated_at',
-        sort_order: 'desc',
-      }),
+    queryFn: ({ signal }) =>
+      jobsAPI.list(
+        {
+          status: 'deadletter',
+          per_page: 5,
+          // The newest failures, not the newest jobs: a job can fail for good days after its creation.
+          sort_by: 'updated_at',
+          sort_order: 'desc',
+        },
+        { signal }
+      ),
     refetchInterval: 30000,
   });
 
@@ -750,7 +759,7 @@ function RecentFailuresPanel() {
                 <span className="hidden text-xs whitespace-nowrap text-muted-foreground sm:inline">
                   {failedWhen(job)}
                 </span>
-                {(job.status === 'deadletter' || job.status === 'failed') && (
+                {job.status === 'deadletter' && (
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -840,18 +849,18 @@ export function DashboardHomeEnhanced() {
   useTick(15000);
   const workersQuery = useQuery({
     queryKey: queryKeys.workers.list(),
-    queryFn: () => workersAPI.list(),
+    queryFn: ({ signal }) => workersAPI.list({ signal }),
     refetchInterval: 30000,
   });
   const queuesQuery = useQuery({
     queryKey: queryKeys.queues.list(),
-    queryFn: () => queuesAPI.list(),
+    queryFn: ({ signal }) => queuesAPI.list({ signal }),
     refetchInterval: 30000,
   });
   const scheduledFromOverview = scheduledCountFromOverview(data?.jobs);
   const statsQuery = useQuery({
     queryKey: queryKeys.jobs.stats(),
-    queryFn: () => jobsAPI.getStatistics(),
+    queryFn: ({ signal }) => jobsAPI.getStatistics(undefined, { signal }),
     // The overview already counted scheduled jobs. Don't replace that with stats.
     enabled: Boolean(data) && scheduledFromOverview === undefined,
     refetchInterval: 30000,
@@ -882,13 +891,8 @@ export function DashboardHomeEnhanced() {
   const scheduledCount =
     scheduledFromOverview ??
     (statsQuery.isSuccess ? scheduledCountFromStats(statsQuery.data) : undefined);
-  const queues = mergeHomeQueues(data?.queues, queuesQuery.data);
-  const workers = homeWorkerHealth(
-    data?.workers,
-    workersQuery.data,
-    overviewTime(system),
-    WORKERS_LIST_LIMIT
-  );
+  const queues = mergeHomeQueues(data?.queues, queuesQuery.data?.queues);
+  const workers = homeWorkerHealth(data?.workers, workersQuery.data, overviewTime(system));
   const workersReady = workersQuery.isFetched;
   const queuesReady = queuesQuery.isFetched;
   const pausedCount = queues.filter((q) => q.paused).length;
@@ -992,9 +996,9 @@ export function DashboardHomeEnhanced() {
         <Figure
           label="Queues paused"
           value={
-            // The list ends at its limit, so a full one is not the number of queues.
+            // A list that was cut off is not the number of queues.
             queuesQuery.data
-              ? `${pausedCount} / ${queues.length}${queuesQuery.data.length >= QUEUES_LIST_LIMIT ? '+' : ''}`
+              ? `${pausedCount} / ${queues.length}${queuesQuery.data.complete ? '' : '+'}`
               : '—'
           }
           tone={pausedCount > 0 ? 'warning' : 'default'}

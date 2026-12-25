@@ -2,11 +2,11 @@ import { useState, useEffect } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   webhooksAPI,
-  WEBHOOK_EVENTS,
   WEBHOOK_AUTO_DISABLE_THRESHOLD,
   DEFAULT_WEBHOOK_FORMAT,
   isAutoDisabled,
 } from '@/lib/api/webhooks';
+import { useWebhookEvents } from '@/lib/hooks/useWebhookEvents';
 import type {
   UpdateWebhookRequest,
   WebhookEvent,
@@ -64,6 +64,7 @@ export function EditWebhookDialog({
   const [selectedEvents, setSelectedEvents] = useState<WebhookEvent[]>(webhook.events);
   const [enabled, setEnabled] = useState(webhook.enabled);
   const [format, setFormat] = useState<WebhookFormat>(webhook.format ?? DEFAULT_WEBHOOK_FORMAT);
+  const events = useWebhookEvents(webhook.events);
   // A backend older than 0.1.122 sends no format: there is nothing to choose there.
   const supportsFormat = webhook.format !== undefined;
 
@@ -175,7 +176,7 @@ export function EditWebhookDialog({
   };
 
   const selectAllEvents = () => {
-    setSelectedEvents(WEBHOOK_EVENTS.map((e) => e.value));
+    setSelectedEvents(events.map((e) => e.value));
   };
 
   const clearEvents = () => {
@@ -183,7 +184,7 @@ export function EditWebhookDialog({
   };
 
   const selectJobEvents = () => {
-    setSelectedEvents(WEBHOOK_EVENTS.filter((e) => e.value.startsWith('job.')).map((e) => e.value));
+    setSelectedEvents(events.filter((e) => e.value.startsWith('job.')).map((e) => e.value));
   };
 
   return (
@@ -346,7 +347,7 @@ export function EditWebhookDialog({
               </div>
               <Card>
                 <CardContent className="grid grid-cols-1 gap-2 p-3">
-                  {WEBHOOK_EVENTS.map((event) => (
+                  {events.map((event) => (
                     <label
                       key={event.value}
                       className="flex cursor-pointer items-start gap-3 rounded-md p-2"

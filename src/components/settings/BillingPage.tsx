@@ -114,7 +114,7 @@ function BillingDetails() {
     errorUpdateCount,
   } = useQuery({
     queryKey: ['billing', 'status'],
-    queryFn: () => billingAPI.getStatus(),
+    queryFn: ({ signal }) => billingAPI.getStatus({ signal }),
   });
   const { loadError, refreshError, isLoading } = useQueryOutcome({
     data: billing,

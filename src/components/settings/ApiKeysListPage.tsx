@@ -75,7 +75,7 @@ function ApiKeysManager() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.apiKeys.list(),
-    queryFn: () => apiKeysAPI.list(),
+    queryFn: ({ signal }) => apiKeysAPI.list({ signal }),
   });
   const { loadError, refreshError, isLoading } = useQueryOutcome({
     data: keyList,

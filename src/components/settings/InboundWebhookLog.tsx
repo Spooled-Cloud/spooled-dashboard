@@ -115,15 +115,18 @@ export function InboundWebhookLog() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.inboundWebhooks.list({ status, since, queue, page }),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const offset = (page - 1) * INBOUND_LOG_PAGE_SIZE;
-      const rows = await inboundWebhooksAPI.listDeliveries({
-        status: status || undefined,
-        since: sinceInstant(since),
-        queue_name: queue || undefined,
-        limit: INBOUND_LOG_PAGE_SIZE + 1,
-        offset,
-      });
+      const rows = await inboundWebhooksAPI.listDeliveries(
+        {
+          status: status || undefined,
+          since: sinceInstant(since),
+          queue_name: queue || undefined,
+          limit: INBOUND_LOG_PAGE_SIZE + 1,
+          offset,
+        },
+        { signal }
+      );
       return {
         rows: rows.slice(0, INBOUND_LOG_PAGE_SIZE),
         hasMore: rows.length > INBOUND_LOG_PAGE_SIZE,

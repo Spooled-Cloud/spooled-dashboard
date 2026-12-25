@@ -12,7 +12,6 @@ const STATUSES: { status: JobStatus; label: string; fill: string }[] = [
   { status: 'pending', label: 'Pending', fill: 'bg-status-pending' },
   { status: 'scheduled', label: 'Scheduled', fill: 'bg-status-scheduled/50' },
   { status: 'cancelled', label: 'Cancelled', fill: 'bg-status-canceled' },
-  { status: 'failed', label: 'Failed', fill: 'bg-status-degraded' },
   { status: 'deadletter', label: 'Dead letter', fill: 'bg-status-failed' },
 ];
 

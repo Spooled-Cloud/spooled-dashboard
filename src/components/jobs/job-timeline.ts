@@ -160,12 +160,7 @@ function terminalEntries(job: Job, has: (type: string) => boolean): TimelineEntr
       variant: 'warning',
     });
   }
-  if (
-    (job.status === 'failed' || job.status === 'deadletter') &&
-    job.failed_at &&
-    !has('deadlettered') &&
-    !has('failed')
-  ) {
+  if (job.status === 'deadletter' && job.failed_at && !has('deadlettered') && !has('failed')) {
     entries.push({
       key: 'job:failed',
       label: 'Failed',

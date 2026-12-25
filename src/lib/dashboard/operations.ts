@@ -22,7 +22,7 @@ interface OverviewQueue {
   paused: boolean;
 }
 
-/** The overview lists at most this many queues: paused ones first, then by name. */
+/** The overview lists at most this many queues: paused ones first, then by name or by backlog. */
 export const OVERVIEW_QUEUE_LIMIT = 20;
 
 export interface HomeWorkerHealth {
@@ -163,18 +163,31 @@ export function overviewTime(
  *
  * The overview's `unhealthy` is total minus healthy, so it also counts every worker that was
  * shut down on purpose in the last seven days: a normal release looked like an incident for a
- * week. The worker list tells offline workers apart. It stops at `listLimit` rows, most recent
- * heartbeat first; beyond that the totals of the overview are the better ones.
+ * week. The worker list tells offline workers apart. A server that cannot page it sends the
+ * most recent heartbeats only (`complete` false); then the totals of the overview are better.
  */
 export function homeWorkerHealth(
-  overview: { total: number; healthy: number } | undefined,
-  listed: ListedWorkerHealth[] | undefined,
-  now: number,
-  listLimit: number
+  overview: { total: number; healthy: number; offline?: number } | undefined,
+  list: { workers: ListedWorkerHealth[]; complete: boolean } | undefined,
+  now: number
 ): HomeWorkerHealth {
   const reportedHealthy = nonNeg(overview?.healthy);
   const reportedTotal = nonNeg(overview?.total);
+  const listed = list?.workers;
+  // A server that counts its offline workers itself is believed, whatever the list holds.
+  const reportedOffline =
+    typeof overview?.offline === 'number' && Number.isFinite(overview.offline)
+      ? Math.max(0, overview.offline)
+      : undefined;
   if (!listed) {
+    if (reportedOffline !== undefined) {
+      return {
+        healthy: reportedHealthy,
+        online: Math.max(0, reportedTotal - reportedOffline),
+        unhealthy: 0,
+        offline: reportedOffline,
+      };
+    }
     return { healthy: reportedHealthy, online: reportedTotal, unhealthy: 0, offline: null };
   }
 
@@ -188,15 +201,19 @@ export function homeWorkerHealth(
     (worker) => (worker.status === 'active' || worker.status === 'idle') && !silent(worker)
   ).length;
 
-  if (listed.length < listLimit) {
+  if (list?.complete) {
     return {
       healthy: healthyRows,
       online: onlineRows.length,
       unhealthy,
-      offline: listed.length - onlineRows.length,
+      offline: reportedOffline ?? listed.length - onlineRows.length,
     };
   }
   const healthy = Math.max(reportedHealthy, healthyRows);
+  if (reportedOffline !== undefined) {
+    const online = Math.max(healthy, reportedTotal - reportedOffline);
+    return { healthy, online, unhealthy, offline: reportedOffline };
+  }
   const online = healthy + (onlineRows.length - healthyRows);
   return { healthy, online, unhealthy, offline: Math.max(0, reportedTotal - online) };
 }

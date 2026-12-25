@@ -17,14 +17,14 @@ const API_BASE = 'https://api.spooled.cloud';
 describe('workersAPI', () => {
   describe('list', () => {
     it('should list all workers', async () => {
-      const workers = await workersAPI.list();
+      const { workers } = await workersAPI.list();
 
       expect(Array.isArray(workers)).toBe(true);
       expect(workers.length).toBeGreaterThan(0);
     });
 
     it('should return workers with required fields', async () => {
-      const workers = await workersAPI.list();
+      const { workers } = await workersAPI.list();
       const worker = workers[0];
 
       expect(worker).toHaveProperty('id');
@@ -33,7 +33,7 @@ describe('workersAPI', () => {
     });
 
     it('maps healthy with no current jobs to idle', async () => {
-      const workers = await workersAPI.list();
+      const { workers } = await workersAPI.list();
       expect(workers.find((w) => w.id === 'worker-1')?.status).toBe('active');
       expect(workers.find((w) => w.id === 'worker-2')?.status).toBe('idle');
     });
@@ -60,7 +60,9 @@ describe('workersAPI', () => {
         )
       );
 
-      const [summary] = await workersAPI.list();
+      const {
+        workers: [summary],
+      } = await workersAPI.list();
       const detail = await workersAPI.get('worker-hot');
       expect(summary.status).toBe('degraded');
       expect(detail.status).toBe('degraded');
@@ -69,7 +71,7 @@ describe('workersAPI', () => {
 
   describe('list summary fields', () => {
     it('does not present the last heartbeat as the start time', async () => {
-      const workers = await workersAPI.list();
+      const { workers } = await workersAPI.list();
       for (const w of workers) {
         expect(w.started_at).toBeUndefined();
         expect(w.started_at).not.toBe(w.last_heartbeat);
@@ -77,7 +79,9 @@ describe('workersAPI', () => {
     });
 
     it('maps jobs_processed and jobs_failed from the list and the detail (backend 0.1.122)', async () => {
-      const [summary] = await workersAPI.list();
+      const {
+        workers: [summary],
+      } = await workersAPI.list();
       const detail = await workersAPI.get('worker-1');
       for (const w of [summary, detail]) {
         expect(w.jobs_processed).toBe(1280);
@@ -86,7 +90,7 @@ describe('workersAPI', () => {
     });
 
     it('keeps a real 0 from the backend as 0', async () => {
-      const workers = await workersAPI.list();
+      const { workers } = await workersAPI.list();
       const idle = workers.find((w) => w.id === 'worker-2');
       expect(idle?.jobs_processed).toBe(0);
       expect(idle?.jobs_failed).toBe(0);
@@ -101,7 +105,9 @@ describe('workersAPI', () => {
           HttpResponse.json(withoutWorkerCounters(mockWorkerDetails['worker-1']))
         )
       );
-      const [summary] = await workersAPI.list();
+      const {
+        workers: [summary],
+      } = await workersAPI.list();
       const detail = await workersAPI.get('worker-1');
       for (const w of [summary, detail]) {
         expect(w.jobs_processed).toBeUndefined();
@@ -115,7 +121,9 @@ describe('workersAPI', () => {
           HttpResponse.json([{ ...mockWorkersSummary[0], jobs_processed: '12', jobs_failed: -1 }])
         )
       );
-      const [worker] = await workersAPI.list();
+      const {
+        workers: [worker],
+      } = await workersAPI.list();
       expect(worker.jobs_processed).toBeUndefined();
       expect(worker.jobs_failed).toBeUndefined();
     });

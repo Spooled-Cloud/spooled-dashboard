@@ -47,7 +47,7 @@ function WorkerDetailsContent({ workerId }: WorkerDetailsContentProps) {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.workers.detail(workerId),
-    queryFn: () => workersAPI.get(workerId),
+    queryFn: ({ signal }) => workersAPI.get(workerId, { signal }),
     refetchInterval: (query) => (isNotFoundAnswer(query.state.error) ? false : 3000),
   });
   const { loadError, refreshError, isLoading } = useQueryOutcome({

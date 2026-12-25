@@ -3,7 +3,7 @@
  */
 
 import { jobTypeOf, payloadWithJobType } from './job-type';
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import { timeoutMsToSeconds } from './timeout';
 import type {
@@ -51,6 +51,8 @@ interface BackendJobSummary {
   scheduled_at?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
+  /** Backend 0.1.135. */
+  updated_at?: string;
 }
 
 interface BackendJob {
@@ -158,7 +160,7 @@ function failedAtFrom(
   completedAt?: string | null,
   updatedAt?: string | null
 ): string | undefined {
-  if (status !== 'failed' && status !== 'deadletter') return undefined;
+  if (status !== 'deadletter') return undefined;
   return completedAt ?? updatedAt ?? undefined;
 }
 
@@ -188,13 +190,12 @@ function transformBackendJobSummaryToFrontend(summary: BackendJobSummary): Job {
     priority: summary.priority,
     attempt: summary.attempt,
     max_retries: summary.max_retries,
-    backoff_type: 'exponential',
     timeout_ms: undefined,
     created_at: summary.created_at,
     scheduled_at: summary.scheduled_at ?? undefined,
     started_at: summary.started_at ?? undefined,
     completed_at: summary.completed_at ?? undefined,
-    failed_at: failedAtFrom(summary.status, summary.completed_at),
+    failed_at: failedAtFrom(summary.status, summary.completed_at, summary.updated_at),
     next_retry_at: nextRetryAtFrom(summary.status, summary.last_error, summary.scheduled_at),
     result: undefined,
     error: summary.last_error ? { type: 'Error', message: summary.last_error } : undefined,
@@ -216,7 +217,6 @@ function transformBackendJobToFrontend(job: BackendJob): Job {
     priority: job.priority,
     attempt: job.retry_count,
     max_retries: job.max_retries,
-    backoff_type: 'exponential',
     timeout_ms: (job.timeout_seconds ?? 300) * 1000,
     created_at: job.created_at,
     scheduled_at: job.scheduled_at ?? undefined,
@@ -382,7 +382,7 @@ export const jobsAPI = {
    * from `X-Has-More` when the browser can read it, else from one extra probe row. The exact
    * count comes from `getListTotal`, which callers fetch as a separate, slowly refreshed query.
    */
-  list: async (params?: JobListParams): Promise<JobListPage> => {
+  list: async (params?: JobListParams, options?: ReadOptions): Promise<JobListPage> => {
     const perPage = params?.per_page ?? 25;
     // A page jump is capped (see JOBS_LIST_MAX_PAGE): never an OFFSET scan past that depth.
     const page = Math.min(Math.max(1, Math.floor(params?.page ?? 1)), JOBS_LIST_MAX_PAGE);
@@ -414,7 +414,8 @@ export const jobsAPI = {
         order_dir: params?.sort_order,
         limit,
         offset,
-      }
+      },
+      options
     );
 
     const headerHasMore = parseHasMore(headers);
@@ -463,14 +464,14 @@ export const jobsAPI = {
    * `undefined` for a multi-status filter, which the backend cannot count in one call.
    * Kept apart from `list` so callers can cache it far longer than the page itself.
    */
-  getListTotal: async (params?: {
-    queue?: string;
-    status?: JobStatus | JobStatus[];
-  }): Promise<number | undefined> => {
+  getListTotal: async (
+    params?: { queue?: string; status?: JobStatus | JobStatus[] },
+    options?: ReadOptions
+  ): Promise<number | undefined> => {
     const status = params?.status;
     const statuses = Array.isArray(status) ? status : status ? [status] : [];
     if (statuses.length > 1) return undefined;
-    const stats = await jobsAPI.getStatistics(params?.queue || undefined);
+    const stats = await jobsAPI.getStatistics(params?.queue || undefined, options);
     const value = statuses[0] ? stats[statuses[0]] : stats.total;
     return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
   },
@@ -505,8 +506,12 @@ export const jobsAPI = {
    * GET /api/v1/jobs/{id}
    * Get job details by ID
    */
-  get: async (id: string): Promise<Job> => {
-    const response = await apiClient.get<BackendJob>(API_ENDPOINTS.JOBS.GET(id));
+  get: async (id: string, options?: ReadOptions): Promise<Job> => {
+    const response = await apiClient.get<BackendJob>(
+      API_ENDPOINTS.JOBS.GET(id),
+      undefined,
+      options
+    );
     return transformBackendJobToFrontend(response);
   },
 
@@ -532,10 +537,11 @@ export const jobsAPI = {
    * GET /api/v1/jobs/stats
    * Get job statistics
    */
-  getStatistics: (queue?: string): Promise<JobStatistics> => {
+  getStatistics: (queue?: string, options?: ReadOptions): Promise<JobStatistics> => {
     return apiClient.get<JobStatistics>(
       API_ENDPOINTS.JOBS.STATS,
-      queue ? { queue_name: queue } : undefined
+      queue ? { queue_name: queue } : undefined,
+      options
     );
   },
 
@@ -565,8 +571,8 @@ export const jobsAPI = {
    * GET /api/v1/jobs/{id}/dependencies
    * Get job dependencies
    */
-  getDependencies: (id: string): Promise<JobDependencies> => {
-    return apiClient.get<JobDependencies>(API_ENDPOINTS.JOBS.DEPENDENCIES(id));
+  getDependencies: (id: string, options?: ReadOptions): Promise<JobDependencies> => {
+    return apiClient.get<JobDependencies>(API_ENDPOINTS.JOBS.DEPENDENCIES(id), undefined, options);
   },
 
   /**
@@ -578,11 +584,13 @@ export const jobsAPI = {
    */
   getHistory: async (
     id: string,
-    params?: { order_dir?: 'asc' | 'desc'; limit?: number; offset?: number }
+    params?: { order_dir?: 'asc' | 'desc'; limit?: number; offset?: number },
+    options?: ReadOptions
   ): Promise<JobHistoryPage> => {
     const { data, headers } = await apiClient.getWithHeaders<BackendJobHistoryEvent[]>(
       API_ENDPOINTS.JOBS.HISTORY(id),
-      { order_dir: params?.order_dir, limit: params?.limit, offset: params?.offset }
+      { order_dir: params?.order_dir, limit: params?.limit, offset: params?.offset },
+      options
     );
     return {
       events: (Array.isArray(data) ? data : []).map(transformJobHistoryEvent),
@@ -609,17 +617,18 @@ export const jobsAPI = {
   /**
    * GET /api/v1/jobs/dlq — `JobSummary[]`, same as `GET /jobs`, one page at a time.
    */
-  listDeadLetter: async (params?: {
-    queue_name?: string;
-    page?: number;
-  }): Promise<DeadLetterPage> => {
+  listDeadLetter: async (
+    params?: { queue_name?: string; page?: number },
+    options?: ReadOptions
+  ): Promise<DeadLetterPage> => {
     const { data, headers } = await apiClient.getWithHeaders<BackendJobSummary[]>(
       API_ENDPOINTS.JOBS.DLQ,
       {
         queue_name: params?.queue_name,
         limit: DLQ_PAGE_SIZE,
         offset: ((params?.page ?? 1) - 1) * DLQ_PAGE_SIZE,
-      }
+      },
+      options
     );
     return {
       jobs: data.map(transformBackendJobSummaryToFrontend),

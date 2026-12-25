@@ -50,7 +50,7 @@ function WebhookStatusBadge({ webhook }: { webhook: Webhook }) {
       <Badge
         variant="outline"
         className="text-status-warning-foreground"
-        title={`Spooled disabled this webhook after ${WEBHOOK_AUTO_DISABLE_THRESHOLD} consecutive failed deliveries. It is not receiving events until you re-enable it.`}
+        title={`Spooled disabled this webhook after ${WEBHOOK_AUTO_DISABLE_THRESHOLD} consecutive failed deliveries. It is not receiving events until you re-enable it.${webhook.disabled_reason ? ` ${webhook.disabled_reason}` : ''}`}
       >
         <ShieldAlert className="mr-1 h-3 w-3" />
         Auto-disabled
@@ -135,7 +135,7 @@ function WebhooksManager() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.webhooks.list(),
-    queryFn: () => webhooksAPI.list(),
+    queryFn: ({ signal }) => webhooksAPI.list({ signal }),
   });
   const { loadError, refreshError, isLoading } = useQueryOutcome({
     data: webhooks,
@@ -319,8 +319,11 @@ function WebhooksManager() {
                             title={`Consecutive failed deliveries, counted once per delivery rather than per retry attempt. After ${WEBHOOK_AUTO_DISABLE_THRESHOLD} in a row the webhook can be disabled automatically. A successful delivery resets the count to 0.`}
                           >
                             <AlertCircle className="mr-1 h-3 w-3" />
-                            {webhook.failure_count}/{WEBHOOK_AUTO_DISABLE_THRESHOLD} consecutive
-                            failed deliveries
+                            {/* The server waits for a day of failures too, so the count can pass it. */}
+                            {webhook.failure_count > WEBHOOK_AUTO_DISABLE_THRESHOLD
+                              ? webhook.failure_count
+                              : `${webhook.failure_count}/${WEBHOOK_AUTO_DISABLE_THRESHOLD}`}{' '}
+                            consecutive failed deliveries
                           </Badge>
                         )}
                       </div>
@@ -335,9 +338,15 @@ function WebhooksManager() {
                             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-status-warning" />
                             <div className="flex-1">
                               <p className="text-sm font-medium text-status-warning-foreground">
-                                Disabled automatically after {WEBHOOK_AUTO_DISABLE_THRESHOLD}{' '}
-                                consecutive failed deliveries
+                                {webhook.disabled_reason
+                                  ? 'Disabled automatically'
+                                  : `Disabled automatically after ${WEBHOOK_AUTO_DISABLE_THRESHOLD} consecutive failed deliveries`}
                               </p>
+                              {webhook.disabled_reason && (
+                                <p className="mt-1 text-sm break-words text-status-warning-foreground">
+                                  Why: {webhook.disabled_reason}
+                                </p>
+                              )}
                               <p className="mt-1 text-sm text-status-warning-foreground">
                                 Spooled stopped sending events to this endpoint. Fix the endpoint,
                                 check it with Test, then re-enable it. Re-enabling counts against
@@ -360,6 +369,13 @@ function WebhooksManager() {
                             </div>
                           </div>
                         </div>
+                      )}
+
+                      {/* Switched off with a reason, but no longer marked as auto-disabled. */}
+                      {!webhook.enabled && !isAutoDisabled(webhook) && webhook.disabled_reason && (
+                        <p className="mt-1 text-sm break-words text-status-warning-foreground">
+                          Why it is off: {webhook.disabled_reason}
+                        </p>
                       )}
 
                       <div className="my-1.5 flex flex-wrap gap-1">

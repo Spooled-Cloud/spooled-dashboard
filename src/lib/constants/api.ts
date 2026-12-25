@@ -15,6 +15,9 @@ export { getApiUrl, getWsUrl };
 export const API_BASE_URL = 'https://api.spooled.cloud'; // Default fallback
 export const WS_BASE_URL = 'wss://api.spooled.cloud'; // Default fallback
 
+/** An id or a name as one path segment: `/`, `?` and `#` in it must not change the path. */
+const segment = (value: string) => encodeURIComponent(value);
+
 export const API_ENDPOINTS = {
   // Authentication
   AUTH: {
@@ -34,12 +37,12 @@ export const API_ENDPOINTS = {
   JOBS: {
     LIST: '/api/v1/jobs',
     CREATE: '/api/v1/jobs',
-    GET: (id: string) => `/api/v1/jobs/${id}`,
-    DELETE: (id: string) => `/api/v1/jobs/${id}`, // Also used for cancel
-    RETRY: (id: string) => `/api/v1/jobs/${id}/retry`,
-    PRIORITY: (id: string) => `/api/v1/jobs/${id}/priority`,
-    DEPENDENCIES: (id: string) => `/api/v1/jobs/${id}/dependencies`,
-    HISTORY: (id: string) => `/api/v1/jobs/${id}/history`,
+    GET: (id: string) => `/api/v1/jobs/${segment(id)}`,
+    DELETE: (id: string) => `/api/v1/jobs/${segment(id)}`, // Also used for cancel
+    RETRY: (id: string) => `/api/v1/jobs/${segment(id)}/retry`,
+    PRIORITY: (id: string) => `/api/v1/jobs/${segment(id)}/priority`,
+    DEPENDENCIES: (id: string) => `/api/v1/jobs/${segment(id)}/dependencies`,
+    HISTORY: (id: string) => `/api/v1/jobs/${segment(id)}/history`,
     STATS: '/api/v1/jobs/stats',
     STATUS: '/api/v1/jobs/status', // GET with ?ids=... for batch lookup
     BULK: '/api/v1/jobs/bulk',
@@ -50,21 +53,21 @@ export const API_ENDPOINTS = {
 
   // Realtime Endpoints
   EVENTS: {
-    JOBS: (id: string) => `/api/v1/events/jobs/${id}`,
-    QUEUES: (name: string) => `/api/v1/events/queues/${name}`,
+    JOBS: (id: string) => `/api/v1/events/jobs/${segment(id)}`,
+    QUEUES: (name: string) => `/api/v1/events/queues/${segment(name)}`,
     ALL: '/api/v1/events',
   },
 
   // Queues
   QUEUES: {
     LIST: '/api/v1/queues',
-    CREATE: (name: string) => `/api/v1/queues/${name}/config`,
-    GET: (name: string) => `/api/v1/queues/${name}`,
-    UPDATE: (name: string) => `/api/v1/queues/${name}/config`,
-    DELETE: (name: string) => `/api/v1/queues/${name}`,
-    STATS: (name: string) => `/api/v1/queues/${name}/stats`,
-    PAUSE: (name: string) => `/api/v1/queues/${name}/pause`,
-    RESUME: (name: string) => `/api/v1/queues/${name}/resume`,
+    CREATE: (name: string) => `/api/v1/queues/${segment(name)}/config`,
+    GET: (name: string) => `/api/v1/queues/${segment(name)}`,
+    UPDATE: (name: string) => `/api/v1/queues/${segment(name)}/config`,
+    DELETE: (name: string) => `/api/v1/queues/${segment(name)}`,
+    STATS: (name: string) => `/api/v1/queues/${segment(name)}/stats`,
+    PAUSE: (name: string) => `/api/v1/queues/${segment(name)}/pause`,
+    RESUME: (name: string) => `/api/v1/queues/${segment(name)}/resume`,
     // Note: Queue purge not available. Use Jobs DLQ purge instead.
   },
 
@@ -72,53 +75,53 @@ export const API_ENDPOINTS = {
   WORKERS: {
     LIST: '/api/v1/workers',
     REGISTER: '/api/v1/workers/register',
-    GET: (id: string) => `/api/v1/workers/${id}`,
-    HEARTBEAT: (id: string) => `/api/v1/workers/${id}/heartbeat`,
-    DEREGISTER: (id: string) => `/api/v1/workers/${id}/deregister`,
+    GET: (id: string) => `/api/v1/workers/${segment(id)}`,
+    HEARTBEAT: (id: string) => `/api/v1/workers/${segment(id)}/heartbeat`,
+    DEREGISTER: (id: string) => `/api/v1/workers/${segment(id)}/deregister`,
   },
 
   // Workflows
   WORKFLOWS: {
     LIST: '/api/v1/workflows',
     CREATE: '/api/v1/workflows',
-    GET: (id: string) => `/api/v1/workflows/${id}`,
-    CANCEL: (id: string) => `/api/v1/workflows/${id}/cancel`,
-    RETRY: (id: string) => `/api/v1/workflows/${id}/retry`,
+    GET: (id: string) => `/api/v1/workflows/${segment(id)}`,
+    CANCEL: (id: string) => `/api/v1/workflows/${segment(id)}/cancel`,
+    RETRY: (id: string) => `/api/v1/workflows/${segment(id)}/retry`,
   },
 
   // Schedules
   SCHEDULES: {
     LIST: '/api/v1/schedules',
     CREATE: '/api/v1/schedules',
-    GET: (id: string) => `/api/v1/schedules/${id}`,
-    UPDATE: (id: string) => `/api/v1/schedules/${id}`,
-    DELETE: (id: string) => `/api/v1/schedules/${id}`,
-    TRIGGER: (id: string) => `/api/v1/schedules/${id}/trigger`,
-    PAUSE: (id: string) => `/api/v1/schedules/${id}/pause`,
-    RESUME: (id: string) => `/api/v1/schedules/${id}/resume`,
-    HISTORY: (id: string) => `/api/v1/schedules/${id}/history`,
+    GET: (id: string) => `/api/v1/schedules/${segment(id)}`,
+    UPDATE: (id: string) => `/api/v1/schedules/${segment(id)}`,
+    DELETE: (id: string) => `/api/v1/schedules/${segment(id)}`,
+    TRIGGER: (id: string) => `/api/v1/schedules/${segment(id)}/trigger`,
+    PAUSE: (id: string) => `/api/v1/schedules/${segment(id)}/pause`,
+    RESUME: (id: string) => `/api/v1/schedules/${segment(id)}/resume`,
+    HISTORY: (id: string) => `/api/v1/schedules/${segment(id)}/history`,
   },
 
   // API Keys
   API_KEYS: {
     LIST: '/api/v1/api-keys',
     CREATE: '/api/v1/api-keys',
-    GET: (id: string) => `/api/v1/api-keys/${id}`,
-    UPDATE: (id: string) => `/api/v1/api-keys/${id}`,
-    REVOKE: (id: string) => `/api/v1/api-keys/${id}`,
+    GET: (id: string) => `/api/v1/api-keys/${segment(id)}`,
+    UPDATE: (id: string) => `/api/v1/api-keys/${segment(id)}`,
+    REVOKE: (id: string) => `/api/v1/api-keys/${segment(id)}`,
   },
 
   // Outgoing Webhooks (notification configuration)
   WEBHOOKS: {
     LIST: '/api/v1/outgoing-webhooks',
     CREATE: '/api/v1/outgoing-webhooks',
-    GET: (id: string) => `/api/v1/outgoing-webhooks/${id}`,
-    UPDATE: (id: string) => `/api/v1/outgoing-webhooks/${id}`,
-    DELETE: (id: string) => `/api/v1/outgoing-webhooks/${id}`,
-    TEST: (id: string) => `/api/v1/outgoing-webhooks/${id}/test`,
-    DELIVERIES: (id: string) => `/api/v1/outgoing-webhooks/${id}/deliveries`,
+    GET: (id: string) => `/api/v1/outgoing-webhooks/${segment(id)}`,
+    UPDATE: (id: string) => `/api/v1/outgoing-webhooks/${segment(id)}`,
+    DELETE: (id: string) => `/api/v1/outgoing-webhooks/${segment(id)}`,
+    TEST: (id: string) => `/api/v1/outgoing-webhooks/${segment(id)}/test`,
+    DELIVERIES: (id: string) => `/api/v1/outgoing-webhooks/${segment(id)}/deliveries`,
     RETRY_DELIVERY: (id: string, deliveryId: string) =>
-      `/api/v1/outgoing-webhooks/${id}/retry/${deliveryId}`,
+      `/api/v1/outgoing-webhooks/${segment(id)}/retry/${segment(deliveryId)}`,
   },
 
   // Incoming webhooks (requests Spooled received on /webhooks/{org_id}/custom)
@@ -131,11 +134,23 @@ export const API_ENDPOINTS = {
     LIST: '/api/v1/organizations',
     CREATE: '/api/v1/organizations',
     USAGE: '/api/v1/organizations/usage',
-    GET: (id: string) => `/api/v1/organizations/${id}`,
-    UPDATE: (id: string) => `/api/v1/organizations/${id}`,
-    DELETE: (id: string) => `/api/v1/organizations/${id}`,
+    GET: (id: string) => `/api/v1/organizations/${segment(id)}`,
+    UPDATE: (id: string) => `/api/v1/organizations/${segment(id)}`,
+    DELETE: (id: string) => `/api/v1/organizations/${segment(id)}`,
     BILLING_EMAIL_VERIFICATION: '/api/v1/organizations/billing-email/verification',
     BILLING_EMAIL_VERIFY: '/api/v1/organizations/billing-email/verify',
+    WEBHOOK_TOKEN: '/api/v1/organizations/webhook-token',
+    REGENERATE_WEBHOOK_TOKEN: '/api/v1/organizations/webhook-token/regenerate',
+  },
+
+  // Platform administration (X-Admin-Key)
+  ADMIN: {
+    ORGANIZATIONS: '/api/v1/admin/organizations',
+    ORGANIZATION: (id: string) => `/api/v1/admin/organizations/${segment(id)}`,
+    API_KEYS: (orgId: string) => `/api/v1/admin/organizations/${segment(orgId)}/api-keys`,
+    RESET_USAGE: (orgId: string) => `/api/v1/admin/organizations/${segment(orgId)}/reset-usage`,
+    STATS: '/api/v1/admin/stats',
+    PLANS: '/api/v1/admin/plans',
   },
 
   // Billing

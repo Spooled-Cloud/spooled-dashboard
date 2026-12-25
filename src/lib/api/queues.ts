@@ -5,9 +5,10 @@
  * from backend format to frontend expected format.
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import type { Queue, QueueStats, CreateQueueRequest } from '@/lib/types';
+import { fetchPagesWithHasMore } from './paging';
 import { timeoutMsToSeconds } from './timeout';
 
 // Backend response types (match actual API response)
@@ -168,17 +169,35 @@ function transformUpdateRequest(
   };
 }
 
-/** `GET /queues` returns at most this many queues, by name; it has no paging. */
-export const QUEUES_LIST_LIMIT = 100;
+/** `limit` of one `GET /queues` page: the most the backend returns. */
+export const QUEUES_PAGE_SIZE = 100;
+/** Stop after this many pages (10,000 queues). */
+const QUEUES_MAX_PAGES = 100;
+
+export interface QueueList {
+  queues: Queue[];
+  /** False when the server has more queues than these. */
+  complete: boolean;
+}
 
 export const queuesAPI = {
   /**
    * GET /api/v1/queues
-   * List all queues
+   * Every queue, by name, page by page.
    */
-  list: async (): Promise<Queue[]> => {
-    const response = await apiClient.get<BackendQueueConfigSummary[]>(API_ENDPOINTS.QUEUES.LIST);
-    return response.map(transformQueueSummary);
+  list: async (options?: ReadOptions): Promise<QueueList> => {
+    const { rows, complete } = await fetchPagesWithHasMore(
+      (limit, offset) =>
+        apiClient.getWithHeaders<BackendQueueConfigSummary[]>(
+          API_ENDPOINTS.QUEUES.LIST,
+          { limit, offset },
+          options
+        ),
+      (queue) => queue.queue_name,
+      QUEUES_PAGE_SIZE,
+      QUEUES_MAX_PAGES
+    );
+    return { queues: rows.map(transformQueueSummary), complete };
   },
 
   /**
@@ -218,8 +237,12 @@ export const queuesAPI = {
    * GET /api/v1/queues/{name}
    * Get queue details by name
    */
-  get: async (name: string): Promise<Queue> => {
-    const response = await apiClient.get<BackendQueueConfig>(API_ENDPOINTS.QUEUES.GET(name));
+  get: async (name: string, options?: ReadOptions): Promise<Queue> => {
+    const response = await apiClient.get<BackendQueueConfig>(
+      API_ENDPOINTS.QUEUES.GET(name),
+      undefined,
+      options
+    );
     return transformQueueConfig(response);
   },
 
@@ -253,8 +276,12 @@ export const queuesAPI = {
    * GET /api/v1/queues/{name}/stats
    * Get queue statistics
    */
-  getStats: async (name: string): Promise<QueueStats> => {
-    const response = await apiClient.get<BackendQueueStats>(API_ENDPOINTS.QUEUES.STATS(name));
+  getStats: async (name: string, options?: ReadOptions): Promise<QueueStats> => {
+    const response = await apiClient.get<BackendQueueStats>(
+      API_ENDPOINTS.QUEUES.STATS(name),
+      undefined,
+      options
+    );
     return transformQueueStats(response);
   },
 

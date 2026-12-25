@@ -7,6 +7,7 @@ import { AlertCircle, Loader2, Key, Copy, Check, AlertTriangle } from 'lucide-re
 import { organizationsAPI } from '@/lib/api/organizations';
 import type { CreateOrganizationResponse } from '@/lib/api/organizations';
 import { copyText } from '@/lib/utils/clipboard';
+import { isHostedService } from '@/lib/config/runtime';
 import { AuthFrame } from './AuthFrame';
 import {
   SLUG_PATTERN,
@@ -272,6 +273,30 @@ export function OnboardingPage() {
             'Create Organization'
           )}
         </Button>
+
+        {isHostedService() && (
+          <p className="text-center text-xs text-muted-foreground">
+            By creating an organization you agree to the{' '}
+            <a
+              href="https://spooled.cloud/terms/"
+              target="_blank"
+              rel="noopener"
+              className="underline hover:text-foreground"
+            >
+              Terms of Service
+            </a>{' '}
+            and the{' '}
+            <a
+              href="https://spooled.cloud/privacy/"
+              target="_blank"
+              rel="noopener"
+              className="underline hover:text-foreground"
+            >
+              Privacy Policy
+            </a>
+            .
+          </p>
+        )}
 
         <div className="text-center">
           <a href="/" className="text-sm text-muted-foreground hover:text-foreground">

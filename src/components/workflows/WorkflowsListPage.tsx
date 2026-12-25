@@ -122,7 +122,7 @@ function WorkflowsListContent() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.workflows.list({ page }),
-    queryFn: () => workflowsAPI.listPage(page),
+    queryFn: ({ signal }) => workflowsAPI.listPage(page, { signal }),
     // A pending workflow stays pending until a job starts. Without this poll
     // the open list never leaves the status it first loaded.
     refetchInterval: (query) => workflowListPollInterval(query.state.data?.workflows),

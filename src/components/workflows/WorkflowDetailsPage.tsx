@@ -65,7 +65,6 @@ function JobStatusBadge({ status }: { status: JobStatus }) {
     scheduled: { color: 'text-status-scheduled-foreground', icon: Clock, label: 'Scheduled' },
     processing: { color: 'text-status-scheduled-foreground', icon: Loader2, label: 'Processing' },
     completed: { color: 'text-status-completed-foreground', icon: CheckCircle, label: 'Completed' },
-    failed: { color: 'text-status-failed-text', icon: AlertCircle, label: 'Failed' },
     cancelled: { color: 'text-status-canceled-foreground', icon: XCircle, label: 'Cancelled' },
     deadletter: { color: 'text-status-failed-text', icon: AlertCircle, label: 'Dead Letter' },
   };
@@ -87,7 +86,7 @@ function JobCard({ job, onClick }: { job: Job; onClick?: () => void }) {
       className={`cursor-pointer transition-colors hover:border-primary ${
         job.status === 'completed'
           ? 'border-green-200 bg-green-50/50'
-          : job.status === 'failed' || job.status === 'deadletter'
+          : job.status === 'deadletter'
             ? 'border-red-200 bg-red-50/50'
             : job.status === 'processing'
               ? 'border-blue-200 bg-blue-50/50'
@@ -217,7 +216,7 @@ function WorkflowDetailsContent({ workflowId }: WorkflowDetailsPageProps) {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.workflows.detail(workflowId),
-    queryFn: () => workflowsAPI.get(workflowId),
+    queryFn: ({ signal }) => workflowsAPI.get(workflowId, { signal }),
     // Pending as well as running: the row stays pending until a job has
     // started, and a poll that waits for `running` never observes that change.
     refetchInterval: (query) =>

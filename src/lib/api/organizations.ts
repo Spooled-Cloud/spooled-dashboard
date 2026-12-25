@@ -2,7 +2,7 @@
  * Organizations API
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import type { Organization } from '@/lib/types';
 
@@ -124,8 +124,12 @@ export const organizationsAPI = {
    * GET /api/v1/organizations/{id}
    * Get organization details
    */
-  get: async (id: string): Promise<Organization> => {
-    const org = await apiClient.get<Organization>(API_ENDPOINTS.ORGANIZATIONS.GET(id));
+  get: async (id: string, options?: ReadOptions): Promise<Organization> => {
+    const org = await apiClient.get<Organization>(
+      API_ENDPOINTS.ORGANIZATIONS.GET(id),
+      undefined,
+      options
+    );
     return withDescription(org);
   },
 
@@ -180,8 +184,12 @@ export const organizationsAPI = {
    * GET /api/v1/organizations/webhook-token
    * Get the webhook token for the current organization
    */
-  getWebhookToken: (): Promise<WebhookTokenResponse> => {
-    return apiClient.get<WebhookTokenResponse>('/api/v1/organizations/webhook-token');
+  getWebhookToken: (options?: ReadOptions): Promise<WebhookTokenResponse> => {
+    return apiClient.get<WebhookTokenResponse>(
+      API_ENDPOINTS.ORGANIZATIONS.WEBHOOK_TOKEN,
+      undefined,
+      options
+    );
   },
 
   /**
@@ -190,7 +198,7 @@ export const organizationsAPI = {
    */
   regenerateWebhookToken: (): Promise<WebhookTokenResponse> => {
     return apiClient.post<WebhookTokenResponse>(
-      '/api/v1/organizations/webhook-token/regenerate',
+      API_ENDPOINTS.ORGANIZATIONS.REGENERATE_WEBHOOK_TOKEN,
       {}
     );
   },

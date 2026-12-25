@@ -6,6 +6,7 @@ import {
   scheduledCountFromOverview,
   scheduledCountFromStats,
   uncountedBacklog,
+  liveLanes,
   visibleHomeQueues,
   type ListedWorkerHealth,
 } from './operations';
@@ -77,6 +78,24 @@ describe('mergeHomeQueues', () => {
     expect(uncountedBacklog({ pending: 50, processing: 0 }, twenty.slice(1))).toBeNull();
   });
 
+  it('gives the same "other queues" in whatever order the overview lists the queues', () => {
+    // Backend 0.1.135 lists the paused queues first, then the busiest; before, by name.
+    const byName = Array.from({ length: 20 }, (_, i) => ({
+      name: `q${String(i).padStart(2, '0')}`,
+      pending: i % 7,
+      processing: i % 2,
+      paused: i === 19,
+    }));
+    const busiestFirst = [...byName].sort(
+      (a, b) =>
+        Number(b.paused) - Number(a.paused) || b.pending + b.processing - (a.pending + a.processing)
+    );
+    const jobs = { pending: 500, processing: 40 };
+
+    expect(liveLanes(busiestFirst, jobs)).toEqual(liveLanes(byName, jobs));
+    expect(uncountedBacklog(jobs, busiestFirst)).toEqual(uncountedBacklog(jobs, byName));
+  });
+
   it('keeps a paused empty queue visible past the backlog slice', () => {
     const busy = Array.from({ length: 6 }, (_, i) => ({
       name: `q${i}`,
@@ -95,17 +114,16 @@ describe('mergeHomeQueues', () => {
 
 describe('homeWorkerHealth', () => {
   const overview = (total: number, healthy: number) => ({ total, healthy });
-  const LIMIT = 100;
+  const whole = (workers: ReturnType<typeof listed>[]) => ({ workers, complete: true });
 
   it('keeps workers that were shut down apart from the ones in trouble', () => {
     const health = homeWorkerHealth(
       overview(24, 4),
-      [
+      whole([
         ...Array.from({ length: 4 }, () => listed('active', 5_000)),
         ...Array.from({ length: 20 }, () => listed('offline', 60 * 60_000)),
-      ],
-      NOW,
-      LIMIT
+      ]),
+      NOW
     );
     expect(health).toEqual({ healthy: 4, online: 4, unhealthy: 0, offline: 20 });
   });
@@ -113,9 +131,8 @@ describe('homeWorkerHealth', () => {
   it('counts a degraded worker, and one that is silent but not marked offline yet', () => {
     const health = homeWorkerHealth(
       overview(3, 1),
-      [listed('active', 5_000), listed('degraded', 5_000), listed('idle', 3 * 60_000)],
-      NOW,
-      LIMIT
+      whole([listed('active', 5_000), listed('degraded', 5_000), listed('idle', 3 * 60_000)]),
+      NOW
     );
     expect(health).toEqual({ healthy: 1, online: 3, unhealthy: 2, offline: 0 });
   });
@@ -123,9 +140,8 @@ describe('homeWorkerHealth', () => {
   it('does not count a worker that finishes its jobs before it stops', () => {
     const health = homeWorkerHealth(
       overview(2, 1),
-      [listed('active', 5_000), listed('draining', 5_000)],
-      NOW,
-      LIMIT
+      whole([listed('active', 5_000), listed('draining', 5_000)]),
+      NOW
     );
     expect(health).toEqual({ healthy: 1, online: 2, unhealthy: 0, offline: 0 });
   });
@@ -133,20 +149,30 @@ describe('homeWorkerHealth', () => {
   it('takes the totals of the overview when the list is cut off', () => {
     const health = homeWorkerHealth(
       overview(150, 120),
-      Array.from({ length: LIMIT }, () => listed('active', 5_000)),
-      NOW,
-      LIMIT
+      { workers: Array.from({ length: 100 }, () => listed('active', 5_000)), complete: false },
+      NOW
     );
     expect(health).toEqual({ healthy: 120, online: 120, unhealthy: 0, offline: 30 });
   });
 
   it('says that offline is unknown without the list', () => {
-    expect(homeWorkerHealth(overview(5, 4), undefined, NOW, LIMIT)).toEqual({
+    expect(homeWorkerHealth(overview(5, 4), undefined, NOW)).toEqual({
       healthy: 4,
       online: 5,
       unhealthy: 0,
       offline: null,
     });
+  });
+
+  it('shows the number of offline workers the overview counted itself', () => {
+    const counted = { total: 10, healthy: 6, offline: 3 };
+    expect(homeWorkerHealth(counted, undefined, NOW)).toEqual({
+      healthy: 6,
+      online: 7,
+      unhealthy: 0,
+      offline: 3,
+    });
+    expect(homeWorkerHealth(counted, whole([listed('active', 5_000)]), NOW).offline).toBe(3);
   });
 
   it('measures silence with the clock of the server', () => {

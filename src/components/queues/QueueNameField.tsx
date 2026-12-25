@@ -10,15 +10,12 @@ type QueueNameFieldProps = Omit<React.ComponentProps<typeof Input>, 'value' | 'o
   onChange: (name: string) => void;
 };
 
-/**
- * A queue name to pick or to type. The list holds the first 100 queues only, and a new name is
- * fine: the queue is created on first use.
- */
+/** A queue name to pick or to type: a new name is fine, the queue is created on first use. */
 export const QueueNameField = forwardRef<HTMLInputElement, QueueNameFieldProps>(
   ({ id, value, onChange, ...props }, ref) => {
-    const { data: queues } = useQuery({
+    const { data } = useQuery({
       queryKey: queryKeys.queues.list(),
-      queryFn: () => queuesAPI.list(),
+      queryFn: ({ signal }) => queuesAPI.list({ signal }),
     });
     return (
       <>
@@ -33,7 +30,7 @@ export const QueueNameField = forwardRef<HTMLInputElement, QueueNameFieldProps>(
           onChange={(e) => onChange(e.target.value)}
         />
         <datalist id={`${id}-options`}>
-          {queues?.map((q) => (
+          {data?.queues.map((q) => (
             <option key={q.name} value={q.name}>
               {q.paused ? 'paused' : undefined}
             </option>

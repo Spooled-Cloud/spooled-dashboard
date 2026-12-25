@@ -74,7 +74,8 @@ function DeadLetterQueueContent() {
     errorUpdateCount,
   } = useQuery({
     queryKey: ['dlq', 'list', queueFilter, page],
-    queryFn: () => jobsAPI.listDeadLetter({ queue_name: queueFilter || undefined, page }),
+    queryFn: ({ signal }) =>
+      jobsAPI.listDeadLetter({ queue_name: queueFilter || undefined, page }, { signal }),
     refetchInterval: 30000,
   });
   const jobs = listed?.jobs;
@@ -94,7 +95,7 @@ function DeadLetterQueueContent() {
   // The list has one page of rows; the real number of dead-lettered jobs comes from stats.
   const { data: dlqStats, isFetching: isFetchingCount } = useQuery({
     queryKey: ['dlq', 'count', queueFilter],
-    queryFn: () => jobsAPI.getStatistics(queueFilter || undefined),
+    queryFn: ({ signal }) => jobsAPI.getStatistics(queueFilter || undefined, { signal }),
     refetchInterval: 30000,
   });
   // Stats can lag behind the list (or fail); never report fewer jobs than are on screen.

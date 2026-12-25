@@ -14,7 +14,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { RunsAheadPanel } from '@/components/thread/RunsAheadPanel';
 import { queryKeys } from '@/lib/query-client';
 import { formatRelativeTime } from '@/lib/utils/format';
-import { RefreshCw, Play, Pause, Trash2, CheckCircle, XCircle } from 'lucide-react';
+import { RefreshCw, Play, Pause, Trash2, CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CreateScheduleDialog } from './CreateScheduleDialog';
 import type { Schedule } from '@/lib/types';
@@ -24,7 +24,7 @@ function ScheduleStatusBadge({
   lastStatus,
 }: {
   enabled: boolean;
-  lastStatus?: 'success' | 'failed';
+  lastStatus?: Schedule['last_run_status'];
 }) {
   if (!enabled) {
     return (
@@ -39,6 +39,14 @@ function ScheduleStatusBadge({
       <Badge variant="outline" className="text-status-failed-text">
         <XCircle className="mr-1 h-3 w-3" />
         Last Run Failed
+      </Badge>
+    );
+  }
+  if (lastStatus === 'running') {
+    return (
+      <Badge variant="outline" className="text-status-processing-text">
+        <Loader2 className="mr-1 h-3 w-3" />
+        Running
       </Badge>
     );
   }
@@ -68,7 +76,7 @@ function SchedulesListContent() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.schedules.list(),
-    queryFn: () => schedulesAPI.list(),
+    queryFn: ({ signal }) => schedulesAPI.list({ signal }),
     refetchInterval: 30000,
   });
   const { loadError, refreshError, isLoading } = useQueryOutcome({

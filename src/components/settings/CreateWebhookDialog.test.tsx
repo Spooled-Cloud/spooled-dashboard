@@ -136,7 +136,7 @@ describe('CreateWebhookDialog', () => {
     await user.type(within(dialog).getByLabelText(/webhook name/i), 'Alerts');
     await user.type(within(dialog).getByLabelText(/endpoint url/i), 'https://hooks.example.com/x');
     await user.click(within(dialog).getByRole('button', { name: /select all/i }));
-    expect(within(dialog).getByText('Selected: 14 events')).toBeInTheDocument();
+    expect(within(dialog).getByText('Selected: 15 events')).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: /^create webhook$/i }));
 
@@ -149,7 +149,7 @@ describe('CreateWebhookDialog', () => {
         'workflow.failed',
       ])
     );
-    expect(captured.body?.events).toHaveLength(14);
+    expect(captured.body?.events).toHaveLength(15);
   });
 
   it('warns when a backend older than 0.1.122 created the webhook without the chosen format', async () => {

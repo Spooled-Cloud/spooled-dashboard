@@ -12,14 +12,14 @@ const API_BASE = 'https://api.spooled.cloud';
 describe('queuesAPI', () => {
   describe('list', () => {
     it('should fetch queues list', async () => {
-      const queues = await queuesAPI.list();
+      const { queues } = await queuesAPI.list();
       expect(queues).toBeDefined();
       expect(Array.isArray(queues)).toBe(true);
       expect(queues.length).toBeGreaterThan(0);
     });
 
     it('should return queue objects with expected properties', async () => {
-      const queues = await queuesAPI.list();
+      const { queues } = await queuesAPI.list();
       const queue = queues[0];
       expect(queue.name).toBeDefined();
       expect(queue.max_retries).toBeDefined();
@@ -29,7 +29,9 @@ describe('queuesAPI', () => {
 
   describe('unenforced settings', () => {
     it('does not invent concurrency or retry delay for list summaries', async () => {
-      const [queue] = await queuesAPI.list();
+      const {
+        queues: [queue],
+      } = await queuesAPI.list();
       expect(queue.concurrency).toBeUndefined();
       expect(queue.retry_delay_ms).toBeUndefined();
       expect(queue.backoff_multiplier).toBeUndefined();

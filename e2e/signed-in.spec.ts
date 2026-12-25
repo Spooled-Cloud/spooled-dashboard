@@ -247,3 +247,22 @@ test('jump to the home page and see a job travel through the live drawing', asyn
   expect(api.unknown).toEqual([]);
   expect(complaints).toEqual([]);
 });
+
+test('a signed-in visitor of the sign-in page lands on the overview', async ({ page }) => {
+  await fakeApi(page);
+  await page.goto('/');
+  await page.getByLabel('API Key').fill('sp_test_browser');
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  // Note whether the form ever appears, also for a moment.
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.getElementById('apiKey')) sessionStorage.setItem('saw-form', 'yes');
+    }).observe(document, { subtree: true, childList: true });
+  });
+  await page.goto('/');
+
+  await expect(page).toHaveURL(/\/dashboard$/);
+  expect(await page.evaluate(() => sessionStorage.getItem('saw-form'))).toBeNull();
+});

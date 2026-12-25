@@ -16,7 +16,7 @@ export interface JobThreadModel {
   stretches: Stretch[];
 }
 
-const FINISHED = new Set(['completed', 'failed', 'cancelled', 'deadletter']);
+const FINISHED = new Set(['completed', 'cancelled', 'deadletter']);
 
 function kindAfter(entry: TimelineEntry): StretchKind {
   if (entry.icon === 'started') return 'running';

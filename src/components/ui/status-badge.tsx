@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import type { JobStatus } from '@/lib/types';
 
-type StatusVariant = JobStatus | 'paused' | 'active' | 'inactive' | 'healthy' | 'unhealthy';
+/** Job statuses, and states of other things (a workflow fails; a job ends in the dead-letter queue). */
+type StatusVariant =
+  JobStatus | 'failed' | 'paused' | 'active' | 'inactive' | 'healthy' | 'unhealthy';
 
 interface StatusConfig {
   label: string;

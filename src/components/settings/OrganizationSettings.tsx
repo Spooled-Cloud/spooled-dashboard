@@ -193,7 +193,7 @@ export function WebhookTokenSection({ orgId }: { orgId: string }) {
     isFetching,
   } = useQuery({
     queryKey: ['webhook-token', orgId],
-    queryFn: () => organizationsAPI.getWebhookToken(),
+    queryFn: ({ signal }) => organizationsAPI.getWebhookToken({ signal }),
     enabled: !!orgId && !queueScoped,
   });
 
@@ -518,7 +518,7 @@ function OrganizationSettingsContent() {
     errorUpdateCount: orgErrorCount,
   } = useQuery({
     queryKey: queryKeys.organizations.detail(orgId || ''),
-    queryFn: () => organizationsAPI.get(orgId!),
+    queryFn: ({ signal }) => organizationsAPI.get(orgId!, { signal }),
     enabled: !!orgId,
   });
   const {
@@ -541,7 +541,7 @@ function OrganizationSettingsContent() {
     isError: keysUnavailable,
   } = useQuery({
     queryKey: queryKeys.apiKeys.list(),
-    queryFn: () => apiKeysAPI.list(),
+    queryFn: ({ signal }) => apiKeysAPI.list({ signal }),
     enabled: !!orgId && !queueScoped,
   });
   const activeKeyCount = keyList

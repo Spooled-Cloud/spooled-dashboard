@@ -4,7 +4,7 @@
  * Fetches organization usage and plan limits for the user dashboard.
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 
 // Types matching backend UsageInfo struct
@@ -62,7 +62,7 @@ export const usageAPI = {
   /**
    * Get current organization's usage and limits
    */
-  async getUsage(): Promise<UsageInfo> {
-    return apiClient.get<UsageInfo>(API_ENDPOINTS.ORGANIZATIONS.USAGE);
+  async getUsage(options?: ReadOptions): Promise<UsageInfo> {
+    return apiClient.get<UsageInfo>(API_ENDPOINTS.ORGANIZATIONS.USAGE, undefined, options);
   },
 };

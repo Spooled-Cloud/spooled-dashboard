@@ -3,7 +3,7 @@
  */
 
 import { payloadWithJobType } from './job-type';
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import type {
   Workflow,
@@ -192,11 +192,15 @@ export const workflowsAPI = {
    * One page of summaries (job counts, not full job arrays), newest first. The backend sends no
    * total and no has-more header: one row more than the page says whether another one follows.
    */
-  listPage: async (page = 1): Promise<WorkflowPage> => {
-    const rows = await apiClient.get<WorkflowSummary[]>(API_ENDPOINTS.WORKFLOWS.LIST, {
-      limit: WORKFLOWS_PAGE_SIZE + 1,
-      offset: (page - 1) * WORKFLOWS_PAGE_SIZE,
-    });
+  listPage: async (page = 1, options?: ReadOptions): Promise<WorkflowPage> => {
+    const rows = await apiClient.get<WorkflowSummary[]>(
+      API_ENDPOINTS.WORKFLOWS.LIST,
+      {
+        limit: WORKFLOWS_PAGE_SIZE + 1,
+        offset: (page - 1) * WORKFLOWS_PAGE_SIZE,
+      },
+      options
+    );
     return {
       workflows: rows.slice(0, WORKFLOWS_PAGE_SIZE),
       hasMore: rows.length > WORKFLOWS_PAGE_SIZE,
@@ -220,8 +224,12 @@ export const workflowsAPI = {
    * GET /api/v1/workflows/{id}
    * Get workflow details
    */
-  get: async (id: string): Promise<WorkflowWithDetails> => {
-    const response = await apiClient.get<WorkflowWithDetails>(API_ENDPOINTS.WORKFLOWS.GET(id));
+  get: async (id: string, options?: ReadOptions): Promise<WorkflowWithDetails> => {
+    const response = await apiClient.get<WorkflowWithDetails>(
+      API_ENDPOINTS.WORKFLOWS.GET(id),
+      undefined,
+      options
+    );
     return {
       ...response,
       jobs: (response.jobs ?? []).map((job) => withPayloadJobType(job)),

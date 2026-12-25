@@ -2,7 +2,7 @@
  * Billing API
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 
 export interface BillingStatus {
@@ -30,8 +30,8 @@ export const billingAPI = {
    * GET /api/v1/billing/status
    * Get current billing/subscription status
    */
-  getStatus: (): Promise<BillingStatus> => {
-    return apiClient.get<BillingStatus>(API_ENDPOINTS.BILLING.STATUS);
+  getStatus: (options?: ReadOptions): Promise<BillingStatus> => {
+    return apiClient.get<BillingStatus>(API_ENDPOINTS.BILLING.STATUS, undefined, options);
   },
 
   /**

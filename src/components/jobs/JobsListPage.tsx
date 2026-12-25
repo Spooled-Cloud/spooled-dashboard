@@ -121,7 +121,7 @@ function JobsListContent() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.jobs.list({ ...listParams, page, per_page: pageSize }),
-    queryFn: () => jobsAPI.list({ ...listParams, page, per_page: pageSize }),
+    queryFn: ({ signal }) => jobsAPI.list({ ...listParams, page, per_page: pageSize }, { signal }),
     refetchInterval: 10000,
   });
 
@@ -139,7 +139,8 @@ function JobsListContent() {
   const uncountable = hasUncountableFilters(filters);
   const { data: exactTotal } = useQuery({
     queryKey: queryKeys.jobTotals.count({ queue: filters.queue, status: filters.status }),
-    queryFn: () => jobsAPI.getListTotal({ queue: filters.queue, status: filters.status }),
+    queryFn: ({ signal }) =>
+      jobsAPI.getListTotal({ queue: filters.queue, status: filters.status }, { signal }),
     enabled: !uncountable,
     staleTime: JOB_TOTAL_STALE_MS,
     refetchOnMount: true,

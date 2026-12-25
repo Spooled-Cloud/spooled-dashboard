@@ -5,7 +5,7 @@ import { webhooksAPI, WEBHOOK_MANUAL_RETRY_MAX_ATTEMPTS } from '@/lib/api/webhoo
 import type { Webhook, WebhookDelivery } from '@/lib/api/webhooks';
 import { usageAPI } from '@/lib/api/usage';
 import { queryKeys } from '@/lib/query-client';
-import { formatRelativeTime } from '@/lib/utils/format';
+import { formatDateTime, formatRelativeTime } from '@/lib/utils/format';
 import {
   Dialog,
   DialogContent,
@@ -78,11 +78,15 @@ export function WebhookDeliveriesDialog({
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.webhooks.deliveries(webhook.id),
-    queryFn: () => webhooksAPI.getDeliveries(webhook.id),
+    queryFn: ({ signal }) => webhooksAPI.getDeliveries(webhook.id, { signal }),
     enabled: open,
-    // A pending delivery is waiting for its answer or its next attempt.
-    refetchInterval: (query) =>
-      query.state.data?.some((delivery) => delivery.status === 'pending') ? 5000 : false,
+    // A pending delivery is waiting for its answer or its next attempt; a failed one with an
+    // attempt planned changes by itself too, though later.
+    refetchInterval: (query) => {
+      const rows = query.state.data;
+      if (rows?.some((delivery) => delivery.status === 'pending')) return 5000;
+      return rows?.some((delivery) => delivery.next_attempt_at) ? 30000 : false;
+    },
   });
   const { loadError, refreshError, isLoading } = useQueryOutcome({
     data: deliveries,
@@ -117,7 +121,7 @@ export function WebhookDeliveriesDialog({
   // limits decide how far back this view can reach.
   const { data: usage } = useQuery({
     queryKey: queryKeys.usage.current(),
-    queryFn: () => usageAPI.getUsage(),
+    queryFn: ({ signal }) => usageAPI.getUsage({ signal }),
     enabled: open,
     staleTime: 5 * 60 * 1000,
   });
@@ -232,6 +236,19 @@ export function WebhookDeliveriesDialog({
                           <p>Created: {formatRelativeTime(delivery.created_at)}</p>
                           {delivery.delivered_at && (
                             <p>Delivered: {formatRelativeTime(delivery.delivered_at)}</p>
+                          )}
+                          {delivery.next_attempt_at && (
+                            <p>
+                              Next attempt:{' '}
+                              <time
+                                dateTime={delivery.next_attempt_at}
+                                title={formatDateTime(delivery.next_attempt_at)}
+                              >
+                                {new Date(delivery.next_attempt_at).getTime() <= Date.now()
+                                  ? 'due now'
+                                  : formatRelativeTime(delivery.next_attempt_at)}
+                              </time>
+                            </p>
                           )}
                           <p title="Retry attempts made for this one delivery. The webhook's failure count tracks whole deliveries, not attempts.">
                             Attempts: {delivery.attempts}

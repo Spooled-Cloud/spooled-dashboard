@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { webhooksAPI, WEBHOOK_EVENTS, DEFAULT_WEBHOOK_FORMAT } from '@/lib/api/webhooks';
+import { webhooksAPI, DEFAULT_WEBHOOK_FORMAT } from '@/lib/api/webhooks';
+import { useWebhookEvents } from '@/lib/hooks/useWebhookEvents';
 import type { CreateWebhookRequest, WebhookEvent, WebhookFormat } from '@/lib/api/webhooks';
 import { queryKeys } from '@/lib/query-client';
 import {
@@ -37,6 +38,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
   const [secret, setSecret] = useState('');
   const [selectedEvents, setSelectedEvents] = useState<WebhookEvent[]>([]);
   const [format, setFormat] = useState<WebhookFormat>(DEFAULT_WEBHOOK_FORMAT);
+  const events = useWebhookEvents(selectedEvents, open);
 
   const createMutation = useMutation({
     mutationFn: (data: CreateWebhookRequest) => webhooksAPI.create(data),
@@ -114,7 +116,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
   };
 
   const selectAllEvents = () => {
-    setSelectedEvents(WEBHOOK_EVENTS.map((e) => e.value));
+    setSelectedEvents(events.map((e) => e.value));
   };
 
   const clearEvents = () => {
@@ -122,7 +124,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
   };
 
   const selectJobEvents = () => {
-    setSelectedEvents(WEBHOOK_EVENTS.filter((e) => e.value.startsWith('job.')).map((e) => e.value));
+    setSelectedEvents(events.filter((e) => e.value.startsWith('job.')).map((e) => e.value));
   };
 
   return (
@@ -233,7 +235,7 @@ export function CreateWebhookDialog({ trigger, onSuccess }: CreateWebhookDialogP
               </div>
               <Card>
                 <CardContent className="grid grid-cols-1 gap-2 p-3">
-                  {WEBHOOK_EVENTS.map((event) => (
+                  {events.map((event) => (
                     <label
                       key={event.value}
                       className="flex cursor-pointer items-start gap-3 rounded-md p-2"

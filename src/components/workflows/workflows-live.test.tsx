@@ -37,7 +37,6 @@ function job(id: string, status: string) {
     priority: 0,
     attempt: 0,
     max_retries: 3,
-    backoff_type: 'exponential',
     created_at: '2024-01-01T00:00:00Z',
   };
 }

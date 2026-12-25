@@ -12,7 +12,6 @@ import type {
   LoginRequest,
   LoginResponse,
   JobStatus,
-  BackoffType,
   Job,
   CreateJobRequest,
   JobStatistics,
@@ -129,18 +128,10 @@ describe('Job Types', () => {
         'scheduled',
         'processing',
         'completed',
-        'failed',
         'cancelled',
         'deadletter',
       ];
-      expect(statuses.length).toBe(7);
-    });
-  });
-
-  describe('BackoffType', () => {
-    it('should define backoff strategies', () => {
-      const backoffTypes: BackoffType[] = ['exponential', 'linear', 'fixed'];
-      expect(backoffTypes.length).toBe(3);
+      expect(statuses.length).toBe(6);
     });
   });
 
@@ -156,7 +147,6 @@ describe('Job Types', () => {
         priority: 0,
         attempt: 1,
         max_retries: 3,
-        backoff_type: 'exponential',
         created_at: '2024-01-01T00:00:00Z',
       };
 
@@ -171,11 +161,10 @@ describe('Job Types', () => {
         queue: 'default',
         job_type: 'process_image',
         payload: {},
-        status: 'failed',
+        status: 'deadletter',
         priority: 0,
         attempt: 3,
         max_retries: 3,
-        backoff_type: 'exponential',
         created_at: '2024-01-01T00:00:00Z',
         failed_at: '2024-01-01T00:01:00Z',
         error: {
@@ -208,7 +197,6 @@ describe('Job Types', () => {
         payload: { user_id: '123' },
         priority: 10,
         max_retries: 5,
-        backoff_type: 'linear',
         timeout_ms: 30000,
         scheduled_at: '2024-01-02T00:00:00Z',
         metadata: { source: 'api' },

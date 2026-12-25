@@ -6,7 +6,7 @@
  */
 
 import { REQUEST_TIMEOUT_MS, startTimeLimit, timeLimitMessage } from './time-limit';
-import { getApiUrl } from '@/lib/constants/api';
+import { API_ENDPOINTS, getApiUrl } from '@/lib/constants/api';
 
 // ============================================================================
 // Types
@@ -315,7 +315,7 @@ export const adminAPI = {
    * goes wrong throws, because it says nothing about the key.
    */
   async verifyKey(key: string): Promise<boolean> {
-    const url = `${getApiUrl()}/api/v1/admin/stats`;
+    const url = `${getApiUrl()}${API_ENDPOINTS.ADMIN.STATS}`;
     const limit = startTimeLimit(REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch(url, {
@@ -359,7 +359,7 @@ export const adminAPI = {
     if (params.sort_order) searchParams.set('sort_order', params.sort_order);
 
     const query = searchParams.toString();
-    const endpoint = `/api/v1/admin/organizations${query ? `?${query}` : ''}`;
+    const endpoint = `${API_ENDPOINTS.ADMIN.ORGANIZATIONS}${query ? `?${query}` : ''}`;
     return adminFetch<ListOrgsResponse>(endpoint, { signal });
   },
 
@@ -367,14 +367,14 @@ export const adminAPI = {
    * Get organization details
    */
   async getOrganization(id: string): Promise<AdminOrganizationDetail> {
-    return adminFetch<AdminOrganizationDetail>(`/api/v1/admin/organizations/${id}`);
+    return adminFetch<AdminOrganizationDetail>(API_ENDPOINTS.ADMIN.ORGANIZATION(id));
   },
 
   /**
    * Update organization
    */
   async updateOrganization(id: string, data: UpdateOrgRequest): Promise<AdminOrganization> {
-    return adminFetch<AdminOrganization>(`/api/v1/admin/organizations/${id}`, {
+    return adminFetch<AdminOrganization>(API_ENDPOINTS.ADMIN.ORGANIZATION(id), {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
@@ -385,7 +385,7 @@ export const adminAPI = {
    */
   async deleteOrganization(id: string, hardDelete = false): Promise<void> {
     const query = hardDelete ? '?hard_delete=true' : '';
-    return adminFetch<void>(`/api/v1/admin/organizations/${id}${query}`, {
+    return adminFetch<void>(`${API_ENDPOINTS.ADMIN.ORGANIZATION(id)}${query}`, {
       method: 'DELETE',
     });
   },
@@ -394,21 +394,21 @@ export const adminAPI = {
    * Get platform statistics
    */
   async getStats(): Promise<PlatformStats> {
-    return adminFetch<PlatformStats>('/api/v1/admin/stats');
+    return adminFetch<PlatformStats>(API_ENDPOINTS.ADMIN.STATS);
   },
 
   /**
    * Get all plan tiers with limits
    */
   async getPlans(): Promise<PlanLimits[]> {
-    return adminFetch<PlanLimits[]>('/api/v1/admin/plans');
+    return adminFetch<PlanLimits[]>(API_ENDPOINTS.ADMIN.PLANS);
   },
 
   /**
    * Create a new organization (admin-only)
    */
   async createOrganization(data: CreateOrgRequest): Promise<CreateOrgResponse> {
-    const raw = await adminFetch<unknown>('/api/v1/admin/organizations', {
+    const raw = await adminFetch<unknown>(API_ENDPOINTS.ADMIN.ORGANIZATIONS, {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -419,7 +419,7 @@ export const adminAPI = {
    * Create an API key for an organization
    */
   async createApiKey(orgId: string, data: CreateApiKeyRequest): Promise<CreateApiKeyResponse> {
-    return adminFetch<CreateApiKeyResponse>(`/api/v1/admin/organizations/${orgId}/api-keys`, {
+    return adminFetch<CreateApiKeyResponse>(API_ENDPOINTS.ADMIN.API_KEYS(orgId), {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -429,7 +429,7 @@ export const adminAPI = {
    * Reset usage counters for an organization
    */
   async resetUsage(orgId: string): Promise<void> {
-    return adminFetch<void>(`/api/v1/admin/organizations/${orgId}/reset-usage`, {
+    return adminFetch<void>(API_ENDPOINTS.ADMIN.RESET_USAGE(orgId), {
       method: 'POST',
     });
   },

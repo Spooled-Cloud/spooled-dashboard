@@ -83,8 +83,16 @@ describe('LoginPage session replace', () => {
       )
     );
 
+    // The check of the stored session gets no answer, so the form is shown with it in place.
+    server.use(
+      http.get(`${API_BASE}/api/v1/auth/me`, () => new HttpResponse(null, { status: 500 }), {
+        once: true,
+      })
+    );
+
     const user = userEvent.setup();
     render(<LoginPage />);
+    await screen.findByLabelText('API Key');
     await user.type(screen.getByLabelText('API Key'), 'sp_test_example');
     // Don't await: React does not return the submit promise, so the click
     // settles at the first await inside the handler, before navigation.

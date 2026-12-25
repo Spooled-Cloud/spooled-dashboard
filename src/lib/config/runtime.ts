@@ -46,6 +46,18 @@ export function shouldAllowRuntimeConfigFallback(hostname?: string): boolean {
   return isLocalHostname(hostname ?? window.location.hostname);
 }
 
+/** The hosted API: who uses it is a customer of spooled.cloud and of its terms. */
+const HOSTED_API_HOST = 'api.spooled.cloud';
+
+/** Whether this dashboard talks to the hosted service and not to a self-hosted backend. */
+export function isHostedService(): boolean {
+  try {
+    return new URL(getRuntimeConfig().apiUrl).host === HOSTED_API_HOST;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The base every API path is added to: origin and path, so an API behind `https://host/spooled`
  * works. An address that already names the API (`https://host/api/v1`) is cut back to its base.

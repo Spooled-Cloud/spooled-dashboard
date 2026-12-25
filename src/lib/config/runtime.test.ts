@@ -2,7 +2,7 @@
  * Tests for Runtime Configuration
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   getRuntimeConfig,
   isConfigLoaded,
@@ -13,6 +13,7 @@ import {
   resetRuntimeConfigCache,
   RuntimeConfigError,
   shouldAllowRuntimeConfigFallback,
+  isHostedService,
 } from './runtime';
 
 const validConfig = {
@@ -281,5 +282,27 @@ describe('URL consistency', () => {
     const wsUrl = new URL(config.wsUrl);
 
     expect(apiUrl.host).toBe(wsUrl.host);
+  });
+});
+
+describe('isHostedService', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetRuntimeConfigCache();
+  });
+
+  it.each([
+    ['https://api.spooled.cloud', true],
+    ['https://spooled.example.org', false],
+  ])('with the API at %s is %s', async (apiUrl, hosted) => {
+    resetRuntimeConfigCache();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ apiUrl, wsUrl: apiUrl.replace('https', 'wss') }))
+    );
+
+    await loadRuntimeConfig();
+
+    expect(isHostedService()).toBe(hosted);
   });
 });

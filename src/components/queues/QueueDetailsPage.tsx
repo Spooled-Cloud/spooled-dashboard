@@ -18,10 +18,10 @@ import { isNotFoundAnswer } from '@/lib/query-errors';
 import { jobsAPI } from '@/lib/api/jobs';
 import { queuesAPI, type UpdateQueueRequest } from '@/lib/api/queues';
 import { timeoutMsToSeconds } from '@/lib/api/timeout';
-import { workersAPI, workerAddsCapacity, WORKERS_LIST_LIMIT } from '@/lib/api/workers';
+import { workersAPI, workerAddsCapacity } from '@/lib/api/workers';
 import { useQueueSSE } from '@/lib/hooks/use-sse';
 import { queryKeys } from '@/lib/query-client';
-import { formatRelativeTime, formatTimeout } from '@/lib/utils/format';
+import { formatNumber, formatRelativeTime, formatTimeout } from '@/lib/utils/format';
 import {
   RefreshCw,
   Pause,
@@ -106,14 +106,14 @@ interface CapacityViewProps {
 
 function CapacityView({ queueName, stats, paused }: CapacityViewProps) {
   const {
-    data: workers,
+    data: workerList,
     isLoading,
     error,
     refetch,
     isFetching,
   } = useQuery({
     queryKey: queryKeys.workers.list(),
-    queryFn: () => workersAPI.list(),
+    queryFn: ({ signal }) => workersAPI.list({ signal }),
     refetchInterval: 10000,
   });
 
@@ -122,7 +122,7 @@ function CapacityView({ queueName, stats, paused }: CapacityViewProps) {
   }
 
   // Without the list there is no capacity to compute; 0 slots and "No Workers" would be made up.
-  if (!workers) {
+  if (!workerList) {
     return (
       <Card>
         <InlineError
@@ -137,8 +137,9 @@ function CapacityView({ queueName, stats, paused }: CapacityViewProps) {
   }
 
   // Filter workers that handle this queue
-  const queueWorkers =
-    workers?.filter((w: Worker) => w.queues.includes(queueName) || w.queues.includes('*')) || [];
+  const queueWorkers = workerList.workers.filter(
+    (w: Worker) => w.queues.includes(queueName) || w.queues.includes('*')
+  );
 
   // Only workers that can take jobs add slots; offline rows linger for days after a restart.
   const liveWorkers = queueWorkers.filter(workerAddsCapacity);
@@ -157,8 +158,8 @@ function CapacityView({ queueName, stats, paused }: CapacityViewProps) {
   const utilizationPercent =
     totalCapacity > 0 ? Math.min(100, (currentlyProcessing / totalCapacity) * 100) : 0;
 
-  // The list ends at its limit: with more workers, some of this queue's may be missing.
-  const listCutOff = workers.length >= WORKERS_LIST_LIMIT;
+  // With more workers than the list holds, some of this queue's may be missing.
+  const listCutOff = !workerList.complete;
   // Slots of workers that are not in `queueWorkers` are missing here, so it is a lower bound.
   const capacityIsPartial = hasUnlistedWorkers || listCutOff;
 
@@ -233,8 +234,8 @@ function CapacityView({ queueName, stats, paused }: CapacityViewProps) {
 
         {listCutOff ? (
           <p className="text-xs text-muted-foreground">
-            Capacity only counts the {WORKERS_LIST_LIMIT} workers of the organization with the
-            latest heartbeat.
+            Capacity only counts the {formatNumber(workerList.workers.length)} workers of the
+            organization with the latest heartbeat.
           </p>
         ) : (
           hasUnlistedWorkers && (
@@ -274,7 +275,7 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.queues.detail(queueName),
-    queryFn: () => queuesAPI.get(queueName),
+    queryFn: ({ signal }) => queuesAPI.get(queueName, { signal }),
   });
 
   const { loadError, refreshError, isLoading } = useQueryOutcome({
@@ -312,7 +313,7 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
     isFetching: statsFetching,
   } = useQuery({
     queryKey: queryKeys.queues.stats(queueName),
-    queryFn: () => queuesAPI.getStats(queueName),
+    queryFn: ({ signal }) => queuesAPI.getStats(queueName, { signal }),
     // With SSE connected, poll less frequently as backup
     refetchInterval: (query) =>
       isNotFoundAnswer(query.state.error) ? false : sseConnected ? 30000 : 5000,
@@ -321,7 +322,8 @@ function QueueDetailsContent({ queueName }: QueueDetailsContentProps) {
   // The queue's own statistics leave out jobs that wait for their time or for a retry.
   const { data: scheduled } = useQuery({
     queryKey: queryKeys.jobTotals.count({ queue: queueName, status: 'scheduled' }),
-    queryFn: () => jobsAPI.getListTotal({ queue: queueName, status: 'scheduled' }),
+    queryFn: ({ signal }) =>
+      jobsAPI.getListTotal({ queue: queueName, status: 'scheduled' }, { signal }),
     refetchInterval: 30000,
   });
 

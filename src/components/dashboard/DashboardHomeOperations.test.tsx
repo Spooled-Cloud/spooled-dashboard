@@ -255,6 +255,26 @@ describe('operations home supplements', () => {
       ).toBeInTheDocument();
     });
 
+    it('does not warn about the others when the server lists the busiest queues', async () => {
+      server.use(
+        http.get(`${API_BASE}/api/v1/dashboard`, () =>
+          HttpResponse.json(
+            dashboard({
+              jobs: { scheduled: 0, pending: 130 },
+              workers: { total: 1, healthy: 1, unhealthy: 0, offline: 0 },
+              queues: names
+                .slice(0, 20)
+                .map((name) => ({ name, pending: 1, processing: 0, paused: false })),
+            })
+          )
+        )
+      );
+      render(<DashboardHomeEnhanced />);
+      const others = await screen.findByRole('link', { name: 'Other queues' });
+      expect(others.parentElement!.parentElement!).toHaveTextContent('110 pending');
+      expect(screen.queryByText(/Other queues hold/)).not.toBeInTheDocument();
+    });
+
     it('never shows a zero for a queue it did not count', async () => {
       server.use(
         http.get(`${API_BASE}/api/v1/queues`, () =>

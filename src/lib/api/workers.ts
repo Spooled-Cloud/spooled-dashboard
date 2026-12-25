@@ -5,9 +5,10 @@
  * from backend format to frontend expected format.
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import type { Worker } from '@/lib/types';
+import { fetchPagesWithHasMore } from './paging';
 
 // Backend response types (match actual API response)
 interface BackendWorkerSummary {
@@ -130,25 +131,50 @@ export function workerSuccessRate(
   return total > 0 ? (processed / total) * 100 : undefined;
 }
 
-/** `GET /workers` returns at most this many workers, latest heartbeat first; it has no paging. */
-export const WORKERS_LIST_LIMIT = 100;
+/** `limit` of one `GET /workers` page: the most the backend returns. */
+export const WORKERS_PAGE_SIZE = 100;
+/** Stop after this many pages (2,000 workers): the list is read again every few seconds. */
+const WORKERS_MAX_PAGES = 20;
+
+export interface WorkerList {
+  workers: Worker[];
+  /**
+   * False when the server has more workers than these, as a server before 0.1.135 does with
+   * more than 100: it cannot page the list.
+   */
+  complete: boolean;
+}
 
 export const workersAPI = {
   /**
    * GET /api/v1/workers
-   * List all registered workers
+   * Every registered worker, latest heartbeat first, page by page.
    */
-  list: async (): Promise<Worker[]> => {
-    const response = await apiClient.get<BackendWorkerSummary[]>(API_ENDPOINTS.WORKERS.LIST);
-    return response.map(transformWorkerSummary);
+  list: async (options?: ReadOptions): Promise<WorkerList> => {
+    const { rows, complete } = await fetchPagesWithHasMore(
+      (limit, offset) =>
+        apiClient.getWithHeaders<BackendWorkerSummary[]>(
+          API_ENDPOINTS.WORKERS.LIST,
+          { limit, offset },
+          options
+        ),
+      (worker) => worker.id,
+      WORKERS_PAGE_SIZE,
+      WORKERS_MAX_PAGES
+    );
+    return { workers: rows.map(transformWorkerSummary), complete };
   },
 
   /**
    * GET /api/v1/workers/{id}
    * Get worker details by ID
    */
-  get: async (id: string): Promise<Worker> => {
-    const response = await apiClient.get<BackendWorker>(API_ENDPOINTS.WORKERS.GET(id));
+  get: async (id: string, options?: ReadOptions): Promise<Worker> => {
+    const response = await apiClient.get<BackendWorker>(
+      API_ENDPOINTS.WORKERS.GET(id),
+      undefined,
+      options
+    );
     return transformWorker(response);
   },
 

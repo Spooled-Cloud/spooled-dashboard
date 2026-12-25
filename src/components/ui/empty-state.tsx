@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { cn } from '@/lib/utils/cn';
 import { LooseThread } from '@/components/thread/SpoolGlyph';
 import { FileQuestion, Inbox, Search, FolderOpen, type LucideIcon } from 'lucide-react';
@@ -45,10 +45,11 @@ export function EmptyState({
   compact = false,
 }: EmptyStateProps) {
   const Icon = icon || variantIcons[variant];
+  const reducedMotion = useReducedMotion();
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.95 }}
+      initial={reducedMotion ? false : { opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.2, ease: 'easeOut' }}
       className={cn(

@@ -2,7 +2,7 @@
  * Webhooks API
  */
 
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 
 export interface Webhook {
@@ -36,6 +36,8 @@ export interface Webhook {
    * delivery — including a successful manual retry — resets it to 0.
    */
   failure_count: number;
+  /** Why the server switched the webhook off; null or absent when it did not. */
+  disabled_reason?: string | null;
 }
 
 /** Consecutive failed deliveries after which the backend disables a webhook automatically. */
@@ -87,7 +89,9 @@ export type WebhookEvent =
   | 'job.deadlettered'
   | 'job.retried'
   | 'workflow.completed'
-  | 'workflow.failed';
+  | 'workflow.failed'
+  // Added in backend 0.1.135
+  | 'workflow.cancelled';
 
 /**
  * What an outgoing webhook delivers. `json` is the signed Spooled envelope; the others turn
@@ -139,6 +143,11 @@ export interface WebhookDelivery {
   response_body?: string;
   error?: string;
   attempts: number;
+  /**
+   * When the server sends it (again) by itself; null or absent when no attempt is planned or the
+   * server does not say. A `failed` delivery with this set is not given up yet.
+   */
+  next_attempt_at?: string | null;
   created_at: string;
   delivered_at?: string;
 }
@@ -205,8 +214,8 @@ export const webhooksAPI = {
    * GET /api/v1/webhooks
    * List all webhooks
    */
-  list: (): Promise<Webhook[]> => {
-    return apiClient.get<Webhook[]>(API_ENDPOINTS.WEBHOOKS.LIST);
+  list: (options?: ReadOptions): Promise<Webhook[]> => {
+    return apiClient.get<Webhook[]>(API_ENDPOINTS.WEBHOOKS.LIST, undefined, options);
   },
 
   /**
@@ -257,8 +266,12 @@ export const webhooksAPI = {
    * deliveries for the webhook, and older rows are removed by the retention sweep once they pass
    * the plan's `history_retention_days`.
    */
-  getDeliveries: (id: string): Promise<WebhookDelivery[]> => {
-    return apiClient.get<WebhookDelivery[]>(API_ENDPOINTS.WEBHOOKS.DELIVERIES(id));
+  getDeliveries: (id: string, options?: ReadOptions): Promise<WebhookDelivery[]> => {
+    return apiClient.get<WebhookDelivery[]>(
+      API_ENDPOINTS.WEBHOOKS.DELIVERIES(id),
+      undefined,
+      options
+    );
   },
 
   /**
@@ -285,7 +298,10 @@ export const inboundWebhooksAPI = {
    * first. A bare array with no total. Unrestricted API keys only (403 for a queue-scoped key);
    * a backend older than 0.1.122 has no such route (404).
    */
-  listDeliveries: async (params?: InboundDeliveriesParams): Promise<InboundWebhookDelivery[]> => {
+  listDeliveries: async (
+    params?: InboundDeliveriesParams,
+    options?: ReadOptions
+  ): Promise<InboundWebhookDelivery[]> => {
     const rows = await apiClient.get<BackendInboundDelivery[]>(
       API_ENDPOINTS.INBOUND_WEBHOOKS.DELIVERIES,
       {
@@ -294,7 +310,8 @@ export const inboundWebhooksAPI = {
         queue_name: params?.queue_name,
         limit: params?.limit,
         offset: params?.offset,
-      }
+      },
+      options
     );
     return rows.map((row) => ({
       id: row.id,
@@ -311,7 +328,13 @@ export const inboundWebhooksAPI = {
 /**
  * Available webhook events
  */
-export const WEBHOOK_EVENTS: { value: WebhookEvent; label: string; description: string }[] = [
+export const WEBHOOK_EVENTS: {
+  value: WebhookEvent;
+  label: string;
+  description: string;
+  /** First backend version that accepts the event; older ones refuse the whole webhook. */
+  since?: string;
+}[] = [
   { value: 'job.created', label: 'Job Created', description: 'When a new job is enqueued' },
   { value: 'job.started', label: 'Job Started', description: 'When a job starts processing' },
   {
@@ -358,7 +381,37 @@ export const WEBHOOK_EVENTS: { value: WebhookEvent; label: string; description: 
     label: 'Workflow Failed',
     description: 'When a workflow ends with a failed job (sent within about 10 seconds)',
   },
+  {
+    value: 'workflow.cancelled',
+    label: 'Workflow Cancelled',
+    description: 'When a workflow is cancelled (sent within about 10 seconds)',
+    since: '0.1.135',
+  },
 ];
+
+/** Whether `version` is `wanted` or later; false for a version that cannot be read. */
+export function isVersionAtLeast(version: string | undefined, wanted: string): boolean {
+  const parts = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
+  if (!parts) return false;
+  const have = parts.slice(1).map(Number);
+  const need = wanted.split('.').map(Number);
+  const differs = need.findIndex((part, i) => have[i] !== part);
+  return differs === -1 || have[differs] > need[differs];
+}
+
+/**
+ * The events to offer on a server of this version. An event the webhook already has stays, so
+ * that saving it does not drop the subscription.
+ */
+export function webhookEventsFor(
+  version: string | undefined,
+  selected: readonly string[] = []
+): typeof WEBHOOK_EVENTS {
+  return WEBHOOK_EVENTS.filter(
+    (event) =>
+      !event.since || isVersionAtLeast(version, event.since) || selected.includes(event.value)
+  );
+}
 
 /** The format a webhook has unless one is chosen. */
 export const DEFAULT_WEBHOOK_FORMAT: WebhookFormat = 'json';

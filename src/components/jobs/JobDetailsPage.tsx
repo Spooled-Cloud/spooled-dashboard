@@ -149,15 +149,15 @@ function absoluteTime(value: string): string | undefined {
  * timeline derived from the job's own fields.
  */
 function useJobTimeline(job: Job) {
-  const isTerminal = ['completed', 'failed', 'cancelled', 'deadletter'].includes(job.status);
+  const isTerminal = ['completed', 'cancelled', 'deadletter'].includes(job.status);
 
   const { data, isError, error } = useQuery({
     // Status and attempt in the key: a new state is a new history to read, and the previous
     // rows stay on screen meanwhile. It sits under `jobs`, so realtime events refresh it too.
     queryKey: queryKeys.jobs.history(job.id, `${job.status}:${job.attempt}`),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        return await jobsAPI.getHistory(job.id, { limit: HISTORY_PAGE_LIMIT });
+        return await jobsAPI.getHistory(job.id, { limit: HISTORY_PAGE_LIMIT }, { signal });
       } catch (err) {
         if (err instanceof APIError && err.isNotFound()) return null;
         throw err;
@@ -251,7 +251,7 @@ function JobTimeline({ job }: { job: Job }) {
 function JobDependenciesPanel({ jobId }: { jobId: string }) {
   const { data, isLoading } = useQuery({
     queryKey: ['job-dependencies', jobId],
-    queryFn: () => jobsAPI.getDependencies(jobId),
+    queryFn: ({ signal }) => jobsAPI.getDependencies(jobId, { signal }),
     retry: false,
     staleTime: 30000,
   });
@@ -348,12 +348,12 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.jobs.detail(jobId),
-    queryFn: () => jobsAPI.get(jobId),
+    queryFn: ({ signal }) => jobsAPI.get(jobId, { signal }),
     refetchInterval: (query) => {
       if (isNotFoundAnswer(query.state.error)) return false;
       const jobData = query.state.data as Job | undefined;
       if (!jobData) return 5000;
-      if (['completed', 'failed', 'cancelled', 'deadletter'].includes(jobData.status)) {
+      if (['completed', 'cancelled', 'deadletter'].includes(jobData.status)) {
         return false;
       }
       // With SSE connected, poll less frequently as backup
@@ -369,8 +369,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
   });
 
   // SSE for real-time updates (only for non-terminal states)
-  const isTerminalState =
-    job && ['completed', 'failed', 'cancelled', 'deadletter'].includes(job.status);
+  const isTerminalState = job && ['completed', 'cancelled', 'deadletter'].includes(job.status);
   const {
     isConnected: sseConnected,
     isConnecting: sseConnecting,
@@ -435,7 +434,7 @@ function JobDetailsContent({ jobId }: JobDetailsContentProps) {
     },
   });
 
-  const canRetry = job?.status === 'failed' || job?.status === 'deadletter';
+  const canRetry = job?.status === 'deadletter';
   const canCancel = job?.status === 'pending' || job?.status === 'scheduled';
   const wantedPriority = newPriority === null ? null : parsePriority(newPriority);
   const canBoostPriority = job?.status === 'pending' || job?.status === 'scheduled';

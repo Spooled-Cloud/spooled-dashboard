@@ -3,7 +3,7 @@
  */
 
 import { payloadWithJobType } from './job-type';
-import { apiClient } from './client';
+import { apiClient, type ReadOptions } from './client';
 import { API_ENDPOINTS } from '@/lib/constants/api';
 import { fetchAllPages } from './paging';
 import type { Schedule } from '@/lib/types';
@@ -69,6 +69,8 @@ interface BackendSchedule {
   timeout_seconds: number;
   is_active: boolean;
   last_run_at?: string | null;
+  /** Backend 0.1.135; `null` when the schedule never ran. */
+  last_run_status?: string | null;
   next_run_at?: string | null;
   run_count: number;
   tags?: Record<string, unknown> | null;
@@ -155,7 +157,7 @@ function transformBackendSchedule(schedule: BackendSchedule): Schedule {
     payload: schedule.payload_template ?? {},
     enabled: schedule.is_active,
     last_run: schedule.last_run_at ?? undefined,
-    last_run_status: undefined,
+    last_run_status: schedule.last_run_status ?? undefined,
     last_job_id: undefined,
     next_run: schedule.next_run_at ?? undefined,
     created_at: schedule.created_at,
@@ -178,10 +180,10 @@ export const schedulesAPI = {
    * total, so the list pages with limit/offset until a short page. Without paging, every
    * schedule older than the newest 100 silently disappeared.
    */
-  list: async (): Promise<Schedule[]> => {
+  list: async (options?: ReadOptions): Promise<Schedule[]> => {
     const rows = await fetchAllPages(
       (limit, offset) =>
-        apiClient.get<BackendSchedule[]>(API_ENDPOINTS.SCHEDULES.LIST, { limit, offset }),
+        apiClient.get<BackendSchedule[]>(API_ENDPOINTS.SCHEDULES.LIST, { limit, offset }, options),
       (schedule) => schedule.id,
       SCHEDULES_PAGE_SIZE,
       SCHEDULES_MAX_PAGES
@@ -213,8 +215,12 @@ export const schedulesAPI = {
    * GET /api/v1/schedules/{id}
    * Get schedule details by ID
    */
-  get: async (id: string): Promise<Schedule> => {
-    const response = await apiClient.get<BackendSchedule>(API_ENDPOINTS.SCHEDULES.GET(id));
+  get: async (id: string, options?: ReadOptions): Promise<Schedule> => {
+    const response = await apiClient.get<BackendSchedule>(
+      API_ENDPOINTS.SCHEDULES.GET(id),
+      undefined,
+      options
+    );
     return transformBackendSchedule(response);
   },
 
@@ -278,9 +284,11 @@ export const schedulesAPI = {
    * GET /api/v1/schedules/{id}/history
    * Get schedule execution history
    */
-  getHistory: async (id: string): Promise<ScheduleExecution[]> => {
+  getHistory: async (id: string, options?: ReadOptions): Promise<ScheduleExecution[]> => {
     const response = await apiClient.get<BackendScheduleRunRecord[]>(
-      API_ENDPOINTS.SCHEDULES.HISTORY(id)
+      API_ENDPOINTS.SCHEDULES.HISTORY(id),
+      undefined,
+      options
     );
     return response.map((r) => ({
       id: r.id,

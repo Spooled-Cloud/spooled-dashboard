@@ -12,10 +12,10 @@ const ID = '3339119e-0b0a-4c1d-9b5e-5a1f0c2d3e4f';
 
 describe('CommandPalette', () => {
   beforeEach(() => {
-    vi.spyOn(queuesAPI, 'list').mockResolvedValue([
-      { name: 'invoice-pdf' },
-      { name: 'order-emails' },
-    ] as Awaited<ReturnType<typeof queuesAPI.list>>);
+    vi.spyOn(queuesAPI, 'list').mockResolvedValue({
+      complete: true,
+      queues: [{ name: 'invoice-pdf' }, { name: 'order-emails' }],
+    } as Awaited<ReturnType<typeof queuesAPI.list>>);
   });
 
   it('opens from the keyboard, finds a queue and leaves out what is switched off', async () => {

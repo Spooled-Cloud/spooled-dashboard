@@ -33,6 +33,7 @@ const BACKEND_EVENTS = [
   'job.retried',
   'workflow.completed',
   'workflow.failed',
+  'workflow.cancelled',
 ];
 
 describe('webhooksAPI', () => {

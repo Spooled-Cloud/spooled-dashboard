@@ -5,6 +5,7 @@
  * Falls back gracefully to polling if SSE connection fails.
  */
 
+import { API_ENDPOINTS } from '@/lib/constants/api';
 import { useEffect, useRef, useCallback, useState } from 'react';
 import { getApiUrl } from '@/lib/config/runtime';
 import { useAuthStore } from '@/stores/auth';
@@ -92,7 +93,7 @@ export interface UseSSEReturn {
  * Endpoint: GET /api/v1/events/jobs/{id}
  */
 export function useJobSSE(jobId: string, options: SSEOptions = {}): UseSSEReturn {
-  const endpoint = `/api/v1/events/jobs/${jobId}`;
+  const endpoint = API_ENDPOINTS.EVENTS.JOBS(jobId);
   return useSSE(endpoint, {
     ...options,
     onEvent: (event) => {
@@ -106,7 +107,7 @@ export function useJobSSE(jobId: string, options: SSEOptions = {}): UseSSEReturn
  * Endpoint: GET /api/v1/events/queues/{name}
  */
 export function useQueueSSE(queueName: string, options: SSEOptions = {}): UseSSEReturn {
-  const endpoint = `/api/v1/events/queues/${encodeURIComponent(queueName)}`;
+  const endpoint = API_ENDPOINTS.EVENTS.QUEUES(queueName);
   return useSSE(endpoint, {
     ...options,
     onEvent: (event) => {

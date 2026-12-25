@@ -15,7 +15,7 @@ import { useQueryOutcome } from '@/lib/hooks/useQueryOutcome';
 import { useDashboard } from '@/lib/hooks/useDashboard';
 import { mergeHomeQueues, queueBacklog } from '@/lib/dashboard/operations';
 import { SpoolGlyph, spoolLevel } from '@/components/thread/SpoolGlyph';
-import { queuesAPI, QUEUES_LIST_LIMIT } from '@/lib/api/queues';
+import { queuesAPI } from '@/lib/api/queues';
 import { queryKeys } from '@/lib/query-client';
 import { formatNumber, formatRelativeTime, formatTimeout } from '@/lib/utils/format';
 import { RefreshCw, Pause, Play, Plus, Trash2, Settings, Layers } from 'lucide-react';
@@ -32,7 +32,7 @@ function QueuesListContent() {
   const [deleteJobs, setDeleteJobs] = useState(false);
 
   const {
-    data: queues,
+    data: list,
     isLoading: isPendingLoad,
     error,
     refetch,
@@ -40,9 +40,10 @@ function QueuesListContent() {
     errorUpdateCount,
   } = useQuery({
     queryKey: queryKeys.queues.list(),
-    queryFn: () => queuesAPI.list(),
+    queryFn: ({ signal }) => queuesAPI.list({ signal }),
     refetchInterval: 10000,
   });
+  const queues = list?.queues;
   const { loadError, refreshError, isLoading } = useQueryOutcome({
     data: queues,
     error,
@@ -148,10 +149,10 @@ function QueuesListContent() {
 
       <RefreshFailed error={refreshError} />
 
-      {(queues?.length ?? 0) >= QUEUES_LIST_LIMIT && (
+      {list && !list.complete && (
         <p role="status" className="text-sm text-status-warning-foreground">
-          Only the first {QUEUES_LIST_LIMIT} queues, by name, are shown. Find the jobs of the others
-          with the queue filter on the{' '}
+          Only the first {formatNumber(list.queues.length)} queues, by name, are shown. Find the
+          jobs of the others with the queue filter on the{' '}
           <a href="/jobs" className="underline">
             Jobs
           </a>{' '}
